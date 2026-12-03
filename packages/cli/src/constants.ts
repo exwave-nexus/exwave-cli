@@ -1,0 +1,14 @@
+/** The edge-runtime release Exwave runs. Bundles must be built with the same version. */
+export const EDGE_RUNTIME_VERSION = "1.80.0";
+export const EDGE_RUNTIME_IMAGE = `ghcr.io/supabase/edge-runtime:v${EDGE_RUNTIME_VERSION}`;
+
+export const DEFAULT_FUNCTIONS_API_URL = "https://functions-prod.exwave.net/api";
+export const DEFAULT_FUNCTIONS_INVOKE_URL = "https://functions-prod.exwave.net";
+export const DEFAULT_LOGS_URL = "https://logs-prod.exwave.net";
+
+export const FUNCTION_NAME = /^[a-z][a-z0-9-]{0,62}$/;
+export const SECRET_KEY = /^[A-Z][A-Z0-9_]{0,127}$/;
+export const RESERVED_SECRET_PREFIX = "EXWAVE_";
+export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
+export const MAX_SECRET_BYTES = 32 * 1024;
+export const SOURCE_VERSION_MAX = 200;

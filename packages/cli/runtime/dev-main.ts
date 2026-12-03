@@ -120,9 +120,10 @@ Deno.serve(async (req: Request) => {
     if (/not found|No such file|ENOENT/i.test(msg)) {
       return error(404, "function_not_found", `No function "${fn}" in functions/.`);
     }
-    if (/wall clock|WallClock/i.test(msg)) return error(546, "wall_clock_limit", "The call ran longer than 3 s.");
-    if (/memory/i.test(msg)) return error(546, "memory_limit", "The function used more than 128 MiB.");
-    if (/cpu/i.test(msg)) return error(546, "cpu_limit", "The function used too much CPU time.");
+    // Production answers every limit (wall clock, CPU, memory) with this one code.
+    if (/wall ?clock|memory|cpu|resource/i.test(msg)) {
+      return error(546, "resource_limit", "The call hit a resource limit (3 s wall clock, CPU or 128 MiB memory).");
+    }
     console.error(msg);
     return error(500, "worker_error", msg);
   }

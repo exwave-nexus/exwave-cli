@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.exwave/
+*.eszip
+.env
+.env.local
+coverage/
+packages/cli/templates/

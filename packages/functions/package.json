@@ -1,0 +1,35 @@
+{
+  "name": "@exwave-nexus/functions",
+  "version": "0.1.0",
+  "description": "Write Exwave Functions: defineFunction, the request context (ctx.player, ctx.log, ctx.env) and clients for your Exwave PostgreSQL database.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/exwave-nexus/exwave-cli.git",
+    "directory": "packages/functions"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./db": {
+      "types": "./dist/db.d.ts",
+      "default": "./dist/db.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "postgres": "3.4.10"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

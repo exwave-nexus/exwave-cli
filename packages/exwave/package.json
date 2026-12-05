@@ -1,0 +1,28 @@
+{
+  "name": "exwave",
+  "version": "0.1.0",
+  "description": "The exwave command line, so that `npx exwave` works. Same code as @exwave-nexus/cli.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/exwave-nexus/exwave-cli.git",
+    "directory": "packages/exwave"
+  },
+  "type": "module",
+  "bin": {
+    "exwave": "./bin.js"
+  },
+  "files": [
+    "bin.js",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@exwave-nexus/cli": "workspace:0.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

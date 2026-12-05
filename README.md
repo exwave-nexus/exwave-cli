@@ -31,7 +31,7 @@ has a 3 s wall-clock limit and 128 MiB of memory.
 ## The CLI
 
 ```sh
-npx @exwave-nexus/cli functions new grant-reward --platform <uuid>
+npx exwave functions new grant-reward --platform <uuid>
 exwave functions serve                 # Docker; http://localhost:9000/grant-reward
 export EXWAVE_API_KEY=exn_…            # functions: write (+ logs: read for logs)
 exwave functions secrets set STEAM_WEB_API_KEY=…
@@ -50,10 +50,23 @@ The APIs this repo talks to are specified in the Exwave project files:
 `exwave-functions/deploy-api.md` (management API), `exwave-functions/runtime-contract.md`
 (headers and env a function receives) and `exwave-logs/api.md` (logs query and tail).
 
+`exwave` on npm is a one-line wrapper around `@exwave-nexus/cli`
+(`packages/exwave`), so `npx exwave` works. Release both with the same version.
+
 ## Development
 
 ```sh
 pnpm install
 pnpm typecheck && pnpm test && pnpm build
 deno check packages/cli/runtime/dev-main.ts
+```
+
+Releasing a version: bump `version` in `packages/cli/package.json` and in
+`packages/exwave/package.json` (and its `workspace:` dependency), then publish both
+with pnpm, which writes the exact version in place of `workspace:`:
+
+```sh
+pnpm install && pnpm build
+pnpm -C packages/cli publish --access public
+pnpm -C packages/exwave publish --access public
 ```

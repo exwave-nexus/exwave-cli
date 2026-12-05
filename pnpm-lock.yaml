@@ -20,6 +20,12 @@ importers:
 
   packages/cli: {}
 
+  packages/exwave:
+    dependencies:
+      '@exwave-nexus/cli':
+        specifier: workspace:0.1.0
+        version: link:../cli
+
   packages/functions:
     dependencies:
       postgres:

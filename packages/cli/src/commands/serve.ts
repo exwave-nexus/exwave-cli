@@ -14,10 +14,11 @@ export interface ServeOptions {
   player?: string;
 }
 
+/** The local main worker's folder. edge-runtime loads `index.ts` from the --main-service folder. */
 export function runtimeDir(): string {
   const here = dirname(fileURLToPath(import.meta.url));
-  for (const candidate of [join(here, "..", "..", "runtime"), join(here, "..", "runtime")]) {
-    if (existsSync(join(candidate, "dev-main.ts"))) return candidate;
+  for (const candidate of [join(here, "..", "..", "runtime", "main"), join(here, "..", "runtime", "main")]) {
+    if (existsSync(join(candidate, "index.ts"))) return candidate;
   }
   throw new CliError("Local runtime files not found in this installation.");
 }

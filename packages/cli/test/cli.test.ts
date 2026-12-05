@@ -195,3 +195,10 @@ describe("help", () => {
     expect(out.lines[0]).toContain("exwave functions");
   });
 });
+
+describe("serve", () => {
+  it("ships the local main worker as index.ts, the entrypoint edge-runtime looks for", async () => {
+    const { runtimeDir } = await import("../src/commands/serve.js");
+    expect(existsSync(join(runtimeDir(), "index.ts"))).toBe(true);
+  });
+});

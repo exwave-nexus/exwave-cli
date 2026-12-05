@@ -23,7 +23,7 @@ importers:
   packages/exwave:
     dependencies:
       '@exwave-nexus/cli':
-        specifier: workspace:0.1.0
+        specifier: workspace:0.1.1
         version: link:../cli
 
   packages/functions:

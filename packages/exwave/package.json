@@ -9,14 +9,20 @@
     "directory": "packages/exwave"
   },
   "type": "module",
-  "bin": { "exwave": "./bin.js" },
-  "files": ["bin.js", "README.md"],
-  "engines": { "node": ">=20" },
+  "bin": {
+    "exwave": "./bin.js"
+  },
+  "files": [
+    "bin.js",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@exwave-nexus/cli": "workspace:0.1.0"
   },
-  "scripts": {
-    "test": "node bin.js --help > /dev/null"
-  },
-  "publishConfig": { "access": "public" }
+  "publishConfig": {
+    "access": "public"
+  }
 }

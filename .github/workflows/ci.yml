@@ -19,6 +19,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - name: Check that the exwave package runs the CLI
+        run: node packages/exwave/bin.js --help
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x

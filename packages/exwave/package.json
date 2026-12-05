@@ -1,6 +1,6 @@
 {
   "name": "exwave",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The exwave command line, so that `npx exwave` works. Same code as @exwave-nexus/cli.",
   "license": "MIT",
   "repository": {
@@ -20,7 +20,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@exwave-nexus/cli": "workspace:0.1.0"
+    "@exwave-nexus/cli": "workspace:0.1.1"
   },
   "publishConfig": {
     "access": "public"

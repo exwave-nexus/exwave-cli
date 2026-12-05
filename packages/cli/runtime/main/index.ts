@@ -68,6 +68,12 @@ Deno.serve(async (req: Request) => {
   const [, fn, ...rest] = url.pathname.split("/");
   if (!fn || !NAME.test(fn)) return error(404, "function_not_found", "Call /<function>[/path].");
 
+  try {
+    await Deno.stat(`${FUNCTIONS_DIR}/${fn}/index.ts`);
+  } catch {
+    return error(404, "function_not_found", `No function "${fn}": functions/${fn}/index.ts does not exist.`);
+  }
+
   const player = playerFrom(req);
   if (player instanceof Response) return player;
 
@@ -90,6 +96,9 @@ Deno.serve(async (req: Request) => {
     // @ts-ignore: Deno needs this for streamed bodies.
     duplex: "half",
   });
+  // edge-runtime needs the original request's tag on any request it forwards.
+  // @ts-ignore: EdgeRuntime is a global of the edge-runtime main worker.
+  EdgeRuntime.applySupabaseTag(req, forwarded);
 
   const envVars = Object.entries({
     ...SECRETS,

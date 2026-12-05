@@ -25,4 +25,4 @@ jobs:
         with:
           deno-version: v2.x
       - name: Check the local main worker
-        run: deno check packages/cli/runtime/dev-main.ts
+        run: deno check packages/cli/runtime/main/index.ts

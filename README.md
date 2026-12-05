@@ -58,7 +58,7 @@ The APIs this repo talks to are specified in the Exwave project files:
 ```sh
 pnpm install
 pnpm typecheck && pnpm test && pnpm build
-deno check packages/cli/runtime/dev-main.ts
+deno check packages/cli/runtime/main/index.ts
 ```
 
 Releasing a version: bump `version` in `packages/cli/package.json` and in

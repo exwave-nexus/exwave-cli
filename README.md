@@ -63,10 +63,12 @@ deno check packages/cli/runtime/main/index.ts
 
 Releasing a version: bump `version` in `packages/cli/package.json` and in
 `packages/exwave/package.json` (and its `workspace:` dependency), then publish both
-with pnpm, which writes the exact version in place of `workspace:`:
+with pnpm, which writes the exact version in place of `workspace:`. Run it
+inside each package folder: with npm 12, `pnpm -C <dir> publish` passes stray
+arguments to `npm publish` and fails with EUSAGE.
 
 ```sh
 pnpm install && pnpm build
-pnpm -C packages/cli publish --access public
-pnpm -C packages/exwave publish --access public
+cd packages/cli && pnpm publish --access public && cd ../..
+cd packages/exwave && pnpm publish --access public && cd ../..
 ```

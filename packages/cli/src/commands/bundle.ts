@@ -5,6 +5,7 @@ import type { Config } from "../config.js";
 import { MAX_BUNDLE_BYTES } from "../constants.js";
 import { edgeRuntimeCommand, run } from "../edge-runtime.js";
 import { CliError } from "../errors.js";
+import { ensureExwaveDir } from "../project.js";
 import { assertFunctionName } from "../validate.js";
 
 export function listLocalFunctions(config: Config): string[] {
@@ -31,7 +32,7 @@ export async function bundleFunction(config: Config, name: string, env: NodeJS.P
   assertFunctionName(name);
   const entry = join(config.functionsDir, name, "index.ts");
   if (!existsSync(entry)) throw new CliError(`No ${relative(config.root, entry)}. Create it with: exwave functions new ${name}`);
-  const outDir = join(config.root, ".exwave", "bundles");
+  const outDir = join(ensureExwaveDir(config.root), "bundles");
   mkdirSync(outDir, { recursive: true });
   const output = join(outDir, `${name}.eszip`);
   const usingBin = Boolean(env.EXWAVE_EDGE_RUNTIME_BIN);

@@ -12,3 +12,18 @@ export const RESERVED_SECRET_PREFIX = "EXWAVE_";
 export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
 export const MAX_SECRET_BYTES = 32 * 1024;
 export const SOURCE_VERSION_MAX = 200;
+
+export const DEFAULT_NEXUS_URL = "https://nexus.exwave.net";
+/** Better Auth for Nexus users (device flow). */
+export const DEFAULT_NEXUS_AUTH_URL = "https://auth-prod.exwave.net/nexus/auth";
+/** Exwave Auth for players: publishable keys and the JWKS that signs player tokens. */
+export const DEFAULT_AUTH_ORIGIN = "https://auth-prod.exwave.net";
+export const CLI_CLIENT_ID = "exwave-cli";
+
+export const DEFAULT_AUTH_MOCK_PORT = 4010;
+export const DEFAULT_FUNCTIONS_PORT = 9000;
+/** How long the CLI waits for a local auth mock or `functions serve` to answer. */
+export const LOCAL_CHECK_TIMEOUT_MS = 500;
+
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const VARIABLE_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/;

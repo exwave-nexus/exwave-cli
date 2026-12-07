@@ -19,7 +19,7 @@ export interface Mount {
 
 export function edgeRuntimeCommand(
   args: string[],
-  opts: { env: NodeJS.ProcessEnv; mounts?: Mount[]; workdir?: string; ports?: string[]; envVars?: Record<string, string>; interactive?: boolean },
+  opts: { env: NodeJS.ProcessEnv; mounts?: Mount[]; workdir?: string; ports?: string[]; envVars?: Record<string, string>; interactive?: boolean; dockerArgs?: string[] },
 ): Runner {
   const bin = opts.env.EXWAVE_EDGE_RUNTIME_BIN;
   if (bin) return { command: bin, args };
@@ -32,6 +32,7 @@ export function edgeRuntimeCommand(
   if (opts.workdir) docker.push("-w", opts.workdir);
   for (const p of opts.ports ?? []) docker.push("-p", p);
   for (const [k, v] of Object.entries(opts.envVars ?? {})) docker.push("-e", `${k}=${v}`);
+  docker.push(...(opts.dockerArgs ?? []));
   docker.push(EDGE_RUNTIME_IMAGE, ...args);
   return { command: "docker", args: docker };
 }

@@ -8,6 +8,7 @@ import { deploy } from "../src/commands/deploy.js";
 import { logs } from "../src/commands/logs.js";
 import { rollback, secretsSet } from "../src/commands/manage.js";
 import { loadConfig } from "../src/config.js";
+import { memoryCredentialStore } from "../src/credentials.js";
 import type { Output } from "../src/output.js";
 import { parseSse } from "../src/logs.js";
 import { parseDotenv } from "../src/validate.js";
@@ -97,7 +98,7 @@ describe("functions deploy", () => {
   it("explains a missing key and Exwave errors in both shapes", async () => {
     const dir = project();
     const out = capture();
-    expect(await main(["functions", "deploy", "hello"], dir, {}, out)).toBe(1);
+    expect(await main(["functions", "deploy", "hello"], dir, {}, out, { store: memoryCredentialStore() })).toBe(1);
     expect(out.errors[0]).toMatch(/EXWAVE_API_KEY/);
 
     for (const body of [
@@ -192,7 +193,8 @@ describe("help", () => {
   it("prints usage", async () => {
     const out = capture();
     expect(await main([], "/", {}, out)).toBe(0);
-    expect(out.lines[0]).toContain("exwave functions");
+    expect(out.lines[0]).toContain("exwave functions <command>");
+    expect(out.lines[0]).toContain("run [--env <name>] -- <cmd>");
   });
 });
 

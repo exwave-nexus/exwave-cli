@@ -1,6 +1,6 @@
 {
   "name": "@exwave-nexus/cli",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "The exwave command line: create, run locally, deploy and inspect Exwave Functions.",
   "license": "MIT",
   "repository": {
@@ -9,13 +9,28 @@
     "directory": "packages/cli"
   },
   "type": "module",
-  "bin": { "exwave": "./dist/bin.js" },
-  "files": ["dist", "runtime", "templates", "README.md"],
-  "engines": { "node": ">=20" },
+  "bin": {
+    "exwave": "./dist/bin.js"
+  },
+  "files": [
+    "dist",
+    "runtime",
+    "templates",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && rm -rf templates && cp -r ../../templates templates",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
-  "publishConfig": { "access": "public" }
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@exwave-nexus/auth-mock": "^0.4.0",
+    "@napi-rs/keyring": "^2.1.2"
+  }
 }

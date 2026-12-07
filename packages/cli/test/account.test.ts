@@ -79,6 +79,25 @@ describe("exwave login", () => {
     expect(ctx.out.errors.at(-1)).toMatch(/denied/);
   });
 
+  it("prints exactly the URL it opens, with every value URL-encoded", async () => {
+    const urlOf = async (browser: boolean) => {
+      const server = deviceServer([{ status: 400, body: { error: "access_denied" } }]);
+      const ctx = testContext({ fetch: server.fetch, hostname: "Luc's Mac+Book &co", cliVersion: "0.2.0-beta+1" });
+      await main(browser ? ["login"] : ["login", "--no-browser"], ctx.cwd, {}, ctx.out, ctx);
+      const printed = /at: (\S+)$/.exec(ctx.out.errors.find((l) => l.startsWith("Approve this machine"))!)![1]!;
+      return { printed, opened: ctx.opened };
+    };
+    const browser = await urlOf(true);
+    const noBrowser = await urlOf(false);
+    expect(browser.opened).toEqual([browser.printed]);
+    expect(noBrowser.opened).toEqual([]);
+    expect(noBrowser.printed).toBe(browser.printed);
+    const url = new URL(noBrowser.printed);
+    expect(url.origin + url.pathname).toBe(`${NEXUS}/device`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ user_code: "ABCD-EFGH", hostname: "Luc's Mac+Book &co", cli_version: "0.2.0-beta+1" });
+    expect(noBrowser.printed).not.toMatch(/[ &]co|\+Book|'/);
+  });
+
   it("stops when the code expires", async () => {
     let now = 0;
     const { fetch } = fakeFetch(() => Response.json({ error: "authorization_pending" }, { status: 400 }));

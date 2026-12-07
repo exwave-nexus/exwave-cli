@@ -78,13 +78,20 @@ if (dep !== `workspace:${cli.version}`) {
   fail(`packages/exwave depends on "@exwave-nexus/cli": "${dep}"; it must be "workspace:${cli.version}".`);
 }
 for (const dir of ["functions", "cli", "exwave"]) cleanTarballs(dir);
-const branch = git("rev-parse", "--abbrev-ref", "HEAD");
 const status = git("status", "--porcelain");
 if (!dryRun) {
-  if (branch !== "main") fail(`releases are made from main, but this checkout is on ${branch === "HEAD" ? "a detached HEAD" : branch}. Run: git checkout main && git pull`);
   if (status) fail(`the working tree has uncommitted changes:\n${status}`);
+  // A detached HEAD is fine (exwave-cli is a submodule of the superproject), but the
+  // commit must already be on origin/main.
   git("fetch", "--quiet", "origin", "main");
-  if (git("rev-parse", "HEAD") !== git("rev-parse", "origin/main")) fail("main is not the same as origin/main. Run: git pull (and push any local commits through a PR first).");
+  try {
+    execFileSync("git", ["merge-base", "--is-ancestor", "HEAD", "origin/main"], { cwd: root });
+  } catch {
+    fail(`this checkout (${git("rev-parse", "--short", "HEAD")}) is not on origin/main. Release only merged code: git fetch && git checkout origin/main`);
+  }
+  if (git("rev-parse", "HEAD") !== git("rev-parse", "origin/main")) {
+    console.log(`\nNote: releasing ${git("rev-parse", "--short", "HEAD")}, which is behind origin/main.`);
+  }
 }
 const tag = `v${cli.version}`;
 

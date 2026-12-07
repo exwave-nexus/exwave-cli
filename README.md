@@ -62,13 +62,15 @@ deno check packages/cli/runtime/main/index.ts
 ```
 
 Releasing a version: bump `version` in `packages/cli/package.json` and in
-`packages/exwave/package.json` (and its `workspace:` dependency), then publish both
-with pnpm, which writes the exact version in place of `workspace:`. Run it
-inside each package folder: with npm 12, `pnpm -C <dir> publish` passes stray
-arguments to `npm publish` and fails with EUSAGE.
+`packages/exwave/package.json` (and its `workspace:` dependency; also
+`packages/functions` if it changed), commit, then:
 
 ```sh
-pnpm install && pnpm build
-cd packages/cli && pnpm publish --access public && cd ../..
-cd packages/exwave && pnpm publish --access public && cd ../..
+pnpm release            # or: bun run release; add --dry-run to try it
 ```
+
+`scripts/release.mjs` checks the versions match, runs typecheck, tests and build, then
+publishes to registry.npmjs.org in order: `@exwave-nexus/functions` (if its version is
+new), `@exwave-nexus/cli`, and `exwave` only once that cli version is visible on npm.
+It forces the public registry for the `@exwave-nexus` scope too, because a scope
+registry in `~/.npmrc` (e.g. GitHub Packages) wins over a plain `--registry`.

@@ -11,7 +11,9 @@ import { table } from "../output.js";
  */
 export async function login(ctx: Context, opts: { browser?: boolean } = {}): Promise<void> {
   const code = await requestDeviceCode(ctx.fetch, ctx.nexusAuthUrl);
-  const url = `${ctx.nexusUrl}/device?user_code=${encodeURIComponent(code.user_code)}`;
+  // Nexus shows the machine and CLI version on the approval page (display only).
+  const query = new URLSearchParams({ user_code: code.user_code, hostname: ctx.hostname, cli_version: ctx.cliVersion });
+  const url = `${ctx.nexusUrl}/device?${query}`;
   ctx.out.err(`Your code: ${code.user_code}`);
   ctx.out.err(`Approve this machine (${ctx.hostname}) at: ${url}`);
   if (opts.browser !== false) ctx.openUrl(url);
@@ -22,7 +24,7 @@ export async function login(ctx: Context, opts: { browser?: boolean } = {}): Pro
     throw new CliError("You are not an owner, admin or member of any organization, so there is nothing to log in to.");
   }
   await ctx.store.save({ user: res.user, organizations: res.organizations });
-  ctx.out.out(`Logged in as ${res.user.email}.`);
+  ctx.out.out(`Logged in as ${res.user.email ?? res.user.name ?? res.user.id}.`);
   ctx.out.out(table([["ORGANIZATION", "ROLE", "KEY EXPIRES"], ...res.organizations.map((o) => [o.slug, o.role, o.expiresAt.slice(0, 10)])]).join("\n"));
   ctx.out.err(`Keys stored in ${ctx.store.describe()}.`);
   if (ctx.env.EXWAVE_API_KEY) ctx.out.err("Note: EXWAVE_API_KEY is set and takes precedence over this login.");
@@ -48,7 +50,7 @@ export async function logout(ctx: Context): Promise<void> {
   );
   await ctx.store.clear();
   for (const f of failures) ctx.out.err(`Warning: could not revoke the key for ${f}. Revoke it in Nexus (account settings, CLI logins).`);
-  ctx.out.out(`Logged out ${login.user.email}.`);
+  ctx.out.out(`Logged out ${login.user.email ?? login.user.name ?? login.user.id}.`);
 }
 
 /** `exwave whoami`: the user and their organizations with roles, or the API key's name and org. */

@@ -288,3 +288,18 @@ describe("platform commands (plan 3.4)", () => {
     await expect(bindRemote(ctx, loadConfig(project(), {}), {})).rejects.toThrow(/No platform.*--platform/);
   });
 });
+
+describe("Nexus errors", () => {
+  it("names the variable Nexus reports, as the backend sends it", async () => {
+    const { NexusApi } = await import("../src/nexus.js");
+    const { fetch: f } = (await import("./helpers.js")).fakeFetch(() =>
+      Response.json(
+        { error: "environment_not_usable", message: "You cannot resolve the owner role.", variableName: "DATABASE_URL" },
+        { status: 403 },
+      ),
+    );
+    await expect(new NexusApi(NEXUS, "exn_x", f).resolve({ name: "dev", command: "run", cliVersion: "0.2.0", hostname: "h" })).rejects.toThrow(
+      /403 environment_not_usable\): You cannot resolve the owner role\. \(variable DATABASE_URL\)/,
+    );
+  });
+});

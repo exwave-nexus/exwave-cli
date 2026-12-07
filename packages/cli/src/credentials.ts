@@ -15,7 +15,7 @@ export interface StoredOrganization {
 }
 
 export interface StoredLogin {
-  user: { id: string; email: string; name?: string | null };
+  user: { id: string; email: string | null; name?: string | null };
   organizations: StoredOrganization[];
 }
 

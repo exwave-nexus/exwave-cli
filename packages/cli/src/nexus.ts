@@ -52,7 +52,7 @@ export interface Organization {
 export interface Me {
   kind: "user" | "api_key";
   user?: { id: string; email: string; name?: string | null };
-  apiKey?: { id: string; name: string };
+  apiKey?: { id: string; name: string | null };
   organization: Organization;
   role?: string;
   permissions?: Record<string, string[]>;
@@ -65,7 +65,7 @@ export interface PlatformSummary {
 }
 
 export interface LoginResponse {
-  user: { id: string; email: string; name?: string | null };
+  user: { id: string; email: string | null; name?: string | null };
   organizations: {
     id: string;
     slug: string;
@@ -121,7 +121,17 @@ export class NexusApi {
       const err = await errorFromResponse(res, what);
       throw Object.assign(new CliError(`${err.message} ${this.onUnauthorized}`), { status: 401 });
     }
-    if (!res.ok) throw Object.assign(await errorFromResponse(res, what), { status: res.status });
+    if (!res.ok) {
+      // Nexus names the variable an error is about (environment_not_usable, postgresql_not_found).
+      const variableName = await res
+        .clone()
+        .json()
+        .then((b: { variableName?: unknown }) => (typeof b.variableName === "string" ? b.variableName : undefined))
+        .catch(() => undefined);
+      const err = await errorFromResponse(res, what);
+      if (variableName) err.message = `${err.message} (variable ${variableName})`;
+      throw Object.assign(err, { status: res.status });
+    }
     if (res.status === 204) return undefined as T;
     const text = await res.text();
     return (text ? JSON.parse(text) : undefined) as T;

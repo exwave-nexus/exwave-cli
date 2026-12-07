@@ -57,7 +57,7 @@ describe("exwave login", () => {
     const sleeps: number[] = [];
     const ctx = testContext({ fetch: server.fetch, store, sleep: async (ms) => void sleeps.push(ms) });
     await login(ctx);
-    expect(ctx.opened).toEqual([`${NEXUS}/device?user_code=ABCD-EFGH`]);
+    expect(ctx.opened).toEqual([`${NEXUS}/device?user_code=ABCD-EFGH&hostname=test-host&cli_version=0.2.0`]);
     expect(sleeps).toEqual([5000, 5000, 10000]);
     const token = server.calls.filter((c) => c.url.endsWith("/device/token"))[0]!;
     expect(token.body).toEqual({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: "dev-code", client_id: "exwave-cli" });
@@ -75,7 +75,7 @@ describe("exwave login", () => {
     const code = await main(["login", "--no-browser"], ctx.cwd, {}, ctx.out, ctx);
     expect(code).toBe(1);
     expect(ctx.opened).toEqual([]);
-    expect(ctx.out.errors.join("\n")).toContain(`${NEXUS}/device?user_code=ABCD-EFGH`);
+    expect(ctx.out.errors.join("\n")).toContain(`${NEXUS}/device?user_code=ABCD-EFGH&hostname=test-host&cli_version=0.2.0`);
     expect(ctx.out.errors.at(-1)).toMatch(/denied/);
   });
 

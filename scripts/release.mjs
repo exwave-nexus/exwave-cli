@@ -6,7 +6,7 @@
 // including for the @exwave-nexus scope, so a ~/.npmrc that sends the scope elsewhere
 // (e.g. GitHub Packages) can't split a release. Pass --dry-run to try it.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -40,6 +40,14 @@ async function waitUntilPublished(name, version) {
   fail(`${name}@${version} is not visible on ${REGISTRY} after 60 s, so exwave was NOT published. Check where it went (npm view ${name} --registry=${REGISTRY}).`);
 }
 
+const git = (...args) => execFileSync("git", args, { cwd: root }).toString().trim();
+
+/** Removes tarballs a publish may leave in the package folder. */
+function cleanTarballs(dir) {
+  const folder = join(root, "packages", dir);
+  for (const f of readdirSync(folder)) if (f.endsWith(".tgz")) rmSync(join(folder, f));
+}
+
 function publish(dir) {
   // Run inside the package folder: `pnpm -C <dir> publish` fails with EUSAGE on npm 12.
   run(
@@ -55,6 +63,7 @@ function publish(dir) {
     ],
     join(root, "packages", dir),
   );
+  cleanTarballs(dir);
 }
 
 const cli = pkg("cli");
@@ -68,8 +77,16 @@ if (cli.version !== wrapper.version) {
 if (dep !== `workspace:${cli.version}`) {
   fail(`packages/exwave depends on "@exwave-nexus/cli": "${dep}"; it must be "workspace:${cli.version}".`);
 }
-const status = execFileSync("git", ["status", "--porcelain"], { cwd: root }).toString().trim();
-if (status && !dryRun) fail(`the working tree has uncommitted changes:\n${status}`);
+for (const dir of ["functions", "cli", "exwave"]) cleanTarballs(dir);
+const branch = git("rev-parse", "--abbrev-ref", "HEAD");
+const status = git("status", "--porcelain");
+if (!dryRun) {
+  if (branch !== "main") fail(`releases are made from main, but this checkout is on ${branch === "HEAD" ? "a detached HEAD" : branch}. Run: git checkout main && git pull`);
+  if (status) fail(`the working tree has uncommitted changes:\n${status}`);
+  git("fetch", "--quiet", "origin", "main");
+  if (git("rev-parse", "HEAD") !== git("rev-parse", "origin/main")) fail("main is not the same as origin/main. Run: git pull (and push any local commits through a PR first).");
+}
+const tag = `v${cli.version}`;
 
 const cliDone = await published(cli.name, cli.version);
 const wrapperDone = await published(wrapper.name, wrapper.version);
@@ -96,5 +113,10 @@ if (dryRun) {
 await waitUntilPublished(cli.name, cli.version);
 if (!wrapperDone) publish("exwave");
 else console.log(`\n${wrapper.name}@${wrapper.version} is already on npm: skipped.`);
+
+if (!git("tag", "--list", tag)) {
+  git("tag", "-a", tag, "-m", `Release ${cli.version}`);
+  run("git", ["push", "origin", tag]);
+} else console.log(`\nTag ${tag} already exists: skipped.`);
 
 console.log(`\nReleased ${cli.version}: npx exwave@${cli.version} --version`);

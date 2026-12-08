@@ -7,7 +7,7 @@ export const PROJECT_FILE = "exwave.json";
 
 /** `exwave.json`, committed with the project. Never holds credentials. */
 export interface ProjectFile {
-  /** Platform UUID the functions deploy to. */
+  /** Platform the functions deploy to (UUID or slug). Optional: an env can name it. */
   platform?: string;
   /** Folder holding one sub-folder per function. Default `functions`. */
   functionsDir?: string;
@@ -54,7 +54,7 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv, flags: { platfor
   return {
     root,
     functionsDir: join(root, project.functionsDir ?? "functions"),
-    platform: flags.platform ?? env.EXWAVE_PLATFORM ?? project.platform,
+    platform: flags.platform || env.EXWAVE_PLATFORM || project.platform || undefined,
     apiKey: env.EXWAVE_API_KEY,
     logsApiKey: env.EXWAVE_LOGS_API_KEY ?? env.EXWAVE_API_KEY,
     functionsApiUrl: trim(env.EXWAVE_FUNCTIONS_API_URL ?? DEFAULT_FUNCTIONS_API_URL),
@@ -71,12 +71,12 @@ export function requireRemote(config: Config, keyKind: "functions" | "logs" = "f
   if (!apiKey) {
     const perm = keyKind === "logs" ? "logs: read" : "functions: write";
     throw new CliError(
-      `No API key. Create an organization API key with "${perm}" in Nexus, then export EXWAVE_API_KEY=exn_…`,
+      `No API key. Run exwave login, or create an organization API key with "${perm}" in Nexus and export EXWAVE_API_KEY=exn_…`,
     );
   }
   if (!config.platform) {
     throw new CliError(
-      `No platform. Set "platform" in ${PROJECT_FILE}, export EXWAVE_PLATFORM, or pass --platform <uuid>.`,
+      `No platform. Pass --platform <slug or uuid>, export EXWAVE_PLATFORM, or set "platform" in ${PROJECT_FILE}.`,
     );
   }
   return { platform: config.platform, apiKey };

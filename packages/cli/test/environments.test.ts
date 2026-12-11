@@ -6,7 +6,7 @@ import { envList, envShow, envWrite, mergeDotenv, mergeEnvironment, use } from "
 import { selectEnvironment } from "../src/environments.js";
 import { bindRemote } from "../src/remote.js";
 import { loadConfig } from "../src/config.js";
-import { env, type FakeOrg, fakeNexus, loginFor, NEXUS, P1, P2, project, scriptedPrompt, testContext } from "./helpers.js";
+import { API, env, type FakeOrg, fakeNexus, loginFor, NEXUS, P1, P2, project, scriptedPrompt, testContext } from "./helpers.js";
 
 const exwave: FakeOrg = {
   key: "exn_cli_exwave",
@@ -199,7 +199,7 @@ describe("exwave run", () => {
     expect(code).toBe(7);
     expect(ctx.out.errors).toContain("Warning: API_URL from env dev replaces the value set in your shell.");
     const resolve = calls.find((c) => c.url.endsWith("/environments/resolve"))!;
-    expect(resolve.body).toEqual({ name: "dev", command: "run", cliVersion: "0.2.0", hostname: "test-host" });
+    expect(resolve.body).toEqual({ name: "dev", command: "run", cli_version: "0.2.0", hostname: "test-host" });
   });
 
   it("reports a signal as 128 + its number", async () => {
@@ -294,12 +294,12 @@ describe("Nexus errors", () => {
     const { NexusApi } = await import("../src/nexus.js");
     const { fetch: f } = (await import("./helpers.js")).fakeFetch(() =>
       Response.json(
-        { error: "environment_not_usable", message: "You cannot resolve the owner role.", variableName: "DATABASE_URL" },
+        { error: { code: "environment_not_usable", message: "You cannot resolve the owner role.", request_id: "req_1", details: { variable_name: "DATABASE_URL" } } },
         { status: 403 },
       ),
     );
-    await expect(new NexusApi(NEXUS, "exn_x", f).resolve({ name: "dev", command: "run", cliVersion: "0.2.0", hostname: "h" })).rejects.toThrow(
-      /403 environment_not_usable\): You cannot resolve the owner role\. \(variable DATABASE_URL\)/,
+    await expect(new NexusApi(API, "exn_x", f).resolve({ name: "dev", command: "run", cliVersion: "0.2.0", hostname: "h" })).rejects.toThrow(
+      /403 environment_not_usable\): You cannot resolve the owner role\. \[request req_1\] \(variable DATABASE_URL\)/,
     );
   });
 });

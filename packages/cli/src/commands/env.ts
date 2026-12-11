@@ -35,6 +35,10 @@ export async function envList(ctx: Context, flags: EnvFlags): Promise<void> {
   const list = await requireAccounts(ctx);
   let envs = await listEnvironments(ctx, list);
   if (flags.org) envs = envs.filter((e) => e.org.slug === flags.org || e.org.id === flags.org);
+  if (ctx.out.json) {
+    ctx.out.out(JSON.stringify({ data: envs.map(({ account, ...e }) => e) }, null, 2));
+    return;
+  }
   if (envs.length === 0) {
     ctx.out.out("No environments yet. Create one in Nexus, on your organization's Environments page.");
     return;
@@ -61,6 +65,11 @@ export async function envList(ctx: Context, flags: EnvFlags): Promise<void> {
 /** `exwave env show [name]`: the references, without values. */
 export async function envShow(ctx: Context, name: string | undefined, flags: EnvFlags): Promise<void> {
   const e = (await selectEnvironment(ctx, { ...flags, env: name ?? flags.env }, { allowUnusable: true }))!;
+  if (ctx.out.json) {
+    const { account, ...rest } = e;
+    ctx.out.out(JSON.stringify(rest, null, 2));
+    return;
+  }
   ctx.out.out(`${e.name}: ${e.owner === "user" ? "personal" : "org"} env of ${e.org.slug}${defaults(e) ? ` (default: ${defaults(e)})` : ""}`);
   if (e.description) ctx.out.out(e.description);
   if (!e.usable) ctx.out.out(`Not usable by you: ${describeUnusable(e.unusableReason)}`);

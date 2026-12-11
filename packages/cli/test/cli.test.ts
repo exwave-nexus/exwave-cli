@@ -86,9 +86,10 @@ describe("functions deploy", () => {
     expect(calls).toHaveLength(1);
     const c = calls[0]!;
     expect(c.method).toBe("POST");
-    expect(c.url).toBe("https://functions-prod.exwave.net/api/v1/functions/hello/deployments");
+    expect(c.url).toBe(`https://api.exwave.net/v1/platforms/${PLATFORM}/functions/hello/deployments`);
     expect(c.headers.authorization).toBe("Bearer exn_test");
-    expect(c.headers["x-exwave-platform"]).toBe(PLATFORM);
+    expect(c.headers["content-type"]).toBe("application/octet-stream");
+    expect(c.headers["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
     expect(c.headers["x-exwave-bundle-digest"]).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(c.headers["x-exwave-runtime-version"]).toBe("1.80.0");
     expect(c.headers["x-exwave-source-version"]).toBe("abc123");
@@ -98,7 +99,7 @@ describe("functions deploy", () => {
   it("explains a missing key and Exwave errors in both shapes", async () => {
     const dir = project();
     const out = capture();
-    expect(await main(["functions", "deploy", "hello"], dir, {}, out, { store: memoryCredentialStore() })).toBe(1);
+    expect(await main(["functions", "deploy", "hello"], dir, {}, out, { store: memoryCredentialStore() })).toBe(3);
     expect(out.errors[0]).toMatch(/EXWAVE_API_KEY/);
 
     for (const body of [
@@ -124,11 +125,11 @@ describe("rollback", () => {
       { id: "dep_1", version: 1, digest: "sha256:a", active: false },
     ];
     const { fetch, calls } = fakeFetch((c) =>
-      c.method === "GET" ? Response.json({ deployments: deps }) : Response.json({ ...deps[1], active: true }),
+      c.method === "GET" ? Response.json({ data: deps, next_cursor: null }) : Response.json({ ...deps[1], active: true }),
     );
     const out = capture();
     await rollback(loadConfig(project(), env), "hello", undefined, out, fetch);
-    expect(calls[1]!.url).toMatch(/\/v1\/functions\/hello\/deployments\/dep_2\/activate$/);
+    expect(calls[1]!.url).toBe(`https://api.exwave.net/v1/platforms/${PLATFORM}/functions/hello/deployments/dep_2/activate`);
     expect(out.lines[0]).toBe("hello: version 2 is live.");
   });
 });
@@ -139,10 +140,10 @@ describe("secrets", () => {
     writeFileSync(join(dir, ".env.prod"), "# comment\nSTEAM_KEY=abc\nexport STRIPE_KEY=\"sk_test\"\n");
     const { fetch, calls } = fakeFetch(() => new Response(null, { status: 204 }));
     await secretsSet(loadConfig(dir, env), ["EXTRA=x=y"], join(dir, ".env.prod"), capture(), fetch);
-    expect(calls.map((c) => [c.method, c.url.split("/v1/")[1], c.body])).toEqual([
-      ["PUT", "secrets/STEAM_KEY", '{"value":"abc"}'],
-      ["PUT", "secrets/STRIPE_KEY", '{"value":"sk_test"}'],
-      ["PUT", "secrets/EXTRA", '{"value":"x=y"}'],
+    expect(calls.map((c) => [c.method, c.url.split(`/v1/platforms/${PLATFORM}/`)[1], c.body])).toEqual([
+      ["PUT", "functions/secrets/STEAM_KEY", '{"value":"abc"}'],
+      ["PUT", "functions/secrets/STRIPE_KEY", '{"value":"sk_test"}'],
+      ["PUT", "functions/secrets/EXTRA", '{"value":"x=y"}'],
     ]);
     await expect(secretsSet(loadConfig(dir, env), ["EXWAVE_X=1"], undefined, capture(), fetch)).rejects.toThrow(/reserved/);
     await expect(secretsSet(loadConfig(dir, env), ["lower=1"], undefined, capture(), fetch)).rejects.toThrow(/Invalid secret/);
@@ -153,7 +154,7 @@ describe("logs", () => {
   it("queries Exwave Logs for the function and prints oldest first", async () => {
     const { fetch, calls } = fakeFetch(() =>
       Response.json({
-        lines: [
+        data: [
           { time: "2026-12-03T14:00:02Z", labels: { level: "error" }, message: "second", metadata: { request_id: "req_1" } },
           { time: "2026-12-03T14:00:01Z", labels: { level: "info" }, message: "first" },
         ],
@@ -163,7 +164,7 @@ describe("logs", () => {
     const out = capture();
     await logs(loadConfig(project(), env), "hello", out, { fetchImpl: fetch, level: ["error", "warn"], since: "1h" });
     const url = new URL(calls[0]!.url);
-    expect(url.origin + url.pathname).toBe("https://logs-prod.exwave.net/v1/query");
+    expect(url.origin + url.pathname).toBe(`https://api.exwave.net/v1/platforms/${PLATFORM}/logs/query`);
     expect(url.searchParams.get("source")).toBe("function");
     expect(url.searchParams.get("function")).toBe("hello");
     expect(url.searchParams.getAll("level")).toEqual(["error", "warn"]);

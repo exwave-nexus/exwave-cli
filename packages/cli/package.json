@@ -1,7 +1,7 @@
 {
   "name": "@exwave-nexus/cli",
-  "version": "0.2.0",
-  "description": "The exwave command line: create, run locally, deploy and inspect Exwave Functions.",
+  "version": "0.3.0",
+  "description": "The exwave command line: everything in Nexus through the Exwave developer API, plus environments and Exwave Functions.",
   "license": "MIT",
   "repository": {
     "type": "git",

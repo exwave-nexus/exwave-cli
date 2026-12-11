@@ -2,9 +2,10 @@
 export const EDGE_RUNTIME_VERSION = "1.80.0";
 export const EDGE_RUNTIME_IMAGE = `ghcr.io/supabase/edge-runtime:v${EDGE_RUNTIME_VERSION}`;
 
-export const DEFAULT_FUNCTIONS_API_URL = "https://functions-prod.exwave.net/api";
+/** Every service's developer API: Nexus, Functions, Logs, Auth, Asset Storage. */
+export const DEFAULT_API_URL = "https://api.exwave.net";
+/** Where players' games call functions (not part of the developer API). */
 export const DEFAULT_FUNCTIONS_INVOKE_URL = "https://functions-prod.exwave.net";
-export const DEFAULT_LOGS_URL = "https://logs-prod.exwave.net";
 
 export const FUNCTION_NAME = /^[a-z][a-z0-9-]{0,62}$/;
 export const SECRET_KEY = /^[A-Z][A-Z0-9_]{0,127}$/;

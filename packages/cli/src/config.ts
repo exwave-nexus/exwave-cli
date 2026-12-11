@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { DEFAULT_FUNCTIONS_API_URL, DEFAULT_FUNCTIONS_INVOKE_URL, DEFAULT_LOGS_URL } from "./constants.js";
-import { CliError } from "./errors.js";
+import { DEFAULT_API_URL, DEFAULT_FUNCTIONS_INVOKE_URL } from "./constants.js";
+import { CliError, EXIT } from "./errors.js";
 
 export const PROJECT_FILE = "exwave.json";
 
@@ -19,9 +19,9 @@ export interface Config {
   platform: string | undefined;
   apiKey: string | undefined;
   logsApiKey: string | undefined;
-  functionsApiUrl: string;
+  /** https://api.exwave.net, or EXWAVE_API_URL. */
+  apiUrl: string;
   invokeUrl: string;
-  logsUrl: string;
 }
 
 export function findProjectRoot(from: string): string | undefined {
@@ -57,9 +57,8 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv, flags: { platfor
     platform: flags.platform || env.EXWAVE_PLATFORM || project.platform || undefined,
     apiKey: env.EXWAVE_API_KEY,
     logsApiKey: env.EXWAVE_LOGS_API_KEY ?? env.EXWAVE_API_KEY,
-    functionsApiUrl: trim(env.EXWAVE_FUNCTIONS_API_URL ?? DEFAULT_FUNCTIONS_API_URL),
+    apiUrl: trim(env.EXWAVE_API_URL || DEFAULT_API_URL),
     invokeUrl: trim(env.EXWAVE_FUNCTIONS_URL ?? DEFAULT_FUNCTIONS_INVOKE_URL),
-    logsUrl: trim(env.EXWAVE_LOGS_URL ?? DEFAULT_LOGS_URL),
   };
 }
 
@@ -72,11 +71,13 @@ export function requireRemote(config: Config, keyKind: "functions" | "logs" = "f
     const perm = keyKind === "logs" ? "logs: read" : "functions: write";
     throw new CliError(
       `No API key. Run exwave login, or create an organization API key with "${perm}" in Nexus and export EXWAVE_API_KEY=exn_…`,
+      EXIT.auth,
     );
   }
   if (!config.platform) {
     throw new CliError(
       `No platform. Pass --platform <slug or uuid>, export EXWAVE_PLATFORM, or set "platform" in ${PROJECT_FILE}.`,
+      EXIT.usage,
     );
   }
   return { platform: config.platform, apiKey };

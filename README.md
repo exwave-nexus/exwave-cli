@@ -1,14 +1,15 @@
 # exwave-cli
 
-Developer tooling for Exwave: **environments** (the Exwave values a command needs,
-from Nexus, without copying keys or URLs by hand) and **Exwave Functions** (server-side
-TypeScript that runs next to a platform's PostgreSQL database, with the calling
-player already verified).
+Developer tooling for Exwave: **everything in Nexus from the command line**, through the
+developer API at `https://api.exwave.net`; **environments** (the Exwave values a command
+needs, from Nexus, without copying keys or URLs by hand); and **Exwave Functions**
+(server-side TypeScript that runs next to a platform's PostgreSQL database, with the
+calling player already verified).
 
 | Path | Published as | What it is |
 | --- | --- | --- |
 | `packages/functions` | `@exwave-nexus/functions` | `defineFunction`, `ctx` (`player`, `log`, `env`, ids), `json`, `HttpError`, and `database()` from `@exwave-nexus/functions/db` |
-| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs` |
+| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs`, and one command per developer API operation (`exwave platforms`, `fleets`, `postgres`, `billing`, `logs`, `assets`, `players`… and `exwave api`) |
 | `templates/starter` | bundled in the CLI | What `exwave functions new` creates in an empty folder |
 
 ## A function
@@ -83,6 +84,70 @@ exwave run -- npm run dev             # terminal 3
 with the platform of the env's local publishable key reference (the real platform ID,
 so tokens, headers and logs match production) and prints its publishable key.
 
+## Everything in Nexus
+
+Every operation of the [developer API](https://www.exwave.net/docs/api/) has a command:
+platforms, fleets and rollouts, game servers, images, shards, your own servers, PostgreSQL,
+billing, Functions, Logs, Asset Storage, managed auth, players, player groups, player
+access tokens, environments, the organization and your own CLI logins. All of them go
+to `https://api.exwave.net` (`EXWAVE_API_URL` to override) with your `exwave login` key
+or `EXWAVE_API_KEY`.
+
+```sh
+exwave --help                                   # the areas
+exwave fleets --help                            # an area's commands
+exwave fleets rollouts create --help            # arguments, flags and body fields
+exwave platforms create --name "My game"
+exwave fleets list --platform my-game
+exwave fleets rollouts create flt_… --oci-image-id img_… --expected-revision 3 --expected-active-rollout-id null
+exwave postgres url db_… --role app --json
+exwave billing invoice-pdf in_… --output invoice.pdf
+exwave players list --search @example.com --all
+exwave logs tail --level error
+exwave api GET /v1/platforms/my-game/fleets     # any operation, by path
+exwave api platforms.fleets.get flt_…           # or by operationId
+exwave api list                                 # every operation and its command
+```
+
+- A command is a few words, then the operation's path parameters as arguments. The
+  platform comes from `--platform`, `EXWAVE_PLATFORM`, `exwave.json` or the env, as for
+  Functions; calls that name no platform (`platforms list`, `org`, `environments`, `me`)
+  take `--org` when you are logged in to several organizations.
+- Query parameters and the JSON body's top-level fields are flags (`--oci-image-id`,
+  `--compute-units 2`, `--ports '[…]'`; values are converted by the field's type). For
+  the whole body: `--data '{…}'`, `--data @body.json` or `--data -`; for nested fields:
+  `--set settings.max_players=8`. Raw bodies (a logo, a log push) take `--file`.
+- Calls that create something send an `Idempotency-Key` (a new UUID; `--idempotency-key`
+  to choose it), so a retry never does the work twice.
+- Lists print a table and say when there are more pages: `--cursor <next>`, or `--all`.
+- Deleting asks first, or needs `--yes` without a terminal.
+- `--json` prints the API's answer as is, and errors as one JSON object on stderr:
+  `{"error": {"code", "message", "status", "request_id", "exit_code"}}`.
+- The commands come from the API spec bundled in the CLI (`src/generated/operations.ts`,
+  built by `pnpm spec:sync`). A test fails when an operation has no command.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Another error |
+| 2 | Usage: unknown command or flag, missing argument, ambiguous org or env |
+| 3 | Not signed in, or the key was refused (401) |
+| 4 | Permission denied (403) |
+| 5 | Not found (404) |
+| 6 | Conflict (409, 412) |
+| 7 | The API refused the request as invalid (400, 413, 415, 422) |
+| 8 | Rate limited (429) |
+| 9 | Exwave unavailable (5xx, or not reachable) |
+
+### Not in the API yet
+
+These Nexus actions have no developer API route yet, so no command: organization API
+keys; creating an organization and managing its members; PostgreSQL compute size,
+lifecycle, credential rotation, activity and usage; image registry credentials;
+uploading a shard version; reading one plan change's status (poll `exwave billing get`).
+
 ## Functions
 
 ```sh
@@ -117,10 +182,15 @@ worker that mirrors the production headers and limits:
 
 ## Contracts
 
-The APIs this repo talks to are specified in the Exwave project files: the Nexus CLI
-API (`/api/cli/v1`, in the CLI environments plan),
-`exwave-functions/deploy-api.md` (management API), `exwave-functions/runtime-contract.md`
-(headers and env a function receives) and `exwave-logs/api.md` (logs query and tail).
+The CLI calls the developer API, specified in
+[exwave-nexus/exwave-api](https://github.com/exwave-nexus/exwave-api) and published at
+[exwave.net/docs/api](https://www.exwave.net/docs/api/). `exwave-functions/runtime-contract.md`
+specifies the headers and env a function receives. The device sign-in runs on the
+Nexus auth (`EXWAVE_NEXUS_AUTH_URL`) and its approval page on Nexus (`EXWAVE_NEXUS_URL`).
+
+To pick up new operations: `pnpm spec:sync` (the spec published at
+exwave.net/docs/api/openapi.json, or a path to a local `bun run merge` of exwave-api),
+then give each new operation a command in `packages/cli/src/commands-table.ts`.
 
 `exwave` on npm is a one-line wrapper around `@exwave-nexus/cli`
 (`packages/exwave`), so `npx exwave` works. Release both with the same version.

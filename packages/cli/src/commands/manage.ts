@@ -2,12 +2,12 @@ import { readFileSync } from "node:fs";
 import { type Deployment, FunctionsApi } from "../api.js";
 import { type Config, requireRemote } from "../config.js";
 import { CliError } from "../errors.js";
-import { type Output, table } from "../output.js";
+import { type Output, printJson, table } from "../output.js";
 import { assertFunctionName, assertSecretKey, assertSecretValue, parseDotenv } from "../validate.js";
 
 function api(config: Config, fetchImpl?: typeof fetch): FunctionsApi {
   const { platform, apiKey } = requireRemote(config);
-  return new FunctionsApi(config.functionsApiUrl, apiKey, platform, fetchImpl);
+  return new FunctionsApi(config.apiUrl, apiKey, platform, fetchImpl);
 }
 
 function activeVersion(d: Deployment | string | null): string {
@@ -17,6 +17,7 @@ function activeVersion(d: Deployment | string | null): string {
 
 export async function list(config: Config, out: Output, fetchImpl?: typeof fetch): Promise<void> {
   const fns = await api(config, fetchImpl).listFunctions();
+  if (out.json) return printJson(out, { data: fns });
   if (fns.length === 0) return out.out("No functions deployed yet.");
   out.out(table([["NAME", "ACTIVE", "UPDATED", "URL"], ...fns.map((f) => [f.name, activeVersion(f.active_deployment), f.updated_at ?? "", f.url ?? `${config.invokeUrl}/${config.platform}/${f.name}`])]).join("\n"));
 }
@@ -24,6 +25,7 @@ export async function list(config: Config, out: Output, fetchImpl?: typeof fetch
 export async function deployments(config: Config, name: string, out: Output, fetchImpl?: typeof fetch): Promise<void> {
   assertFunctionName(name);
   const deps = await api(config, fetchImpl).listDeployments(name);
+  if (out.json) return printJson(out, { data: deps });
   out.out(
     table([
       ["", "VERSION", "ID", "CREATED", "SOURCE", "DIGEST"],
@@ -48,6 +50,7 @@ export async function rollback(config: Config, name: string, target: string | un
     if (!chosen) throw new CliError(`${name} has no deployment ${target}. See: exwave functions deployments ${name}`);
   }
   const dep = await client.activate(name, chosen.id);
+  if (out.json) return printJson(out, dep);
   out.out(`${name}: version ${dep.version ?? chosen.version} is live.`);
 }
 
@@ -55,13 +58,15 @@ export async function remove(config: Config, name: string, yes: boolean, out: Ou
   assertFunctionName(name);
   if (!yes) throw new CliError(`This deletes ${name} and all its deployments. Run again with --yes to confirm.`);
   await api(config, fetchImpl).deleteFunction(name);
+  if (out.json) return printJson(out, { ok: true, deleted: name });
   out.out(`Deleted ${name}.`);
 }
 
 export async function secretsList(config: Config, out: Output, fetchImpl?: typeof fetch): Promise<void> {
   const secrets = await api(config, fetchImpl).listSecrets();
+  if (out.json) return printJson(out, { data: secrets });
   if (secrets.length === 0) return out.out("No secrets set.");
-  out.out(table([["NAME", "UPDATED"], ...secrets.map((s) => [s.name, s.updated_at ?? ""])]).join("\n"));
+  out.out(table([["NAME", "UPDATED"], ...secrets.map((s) => [s.key ?? s.name ?? "", s.updated_at ?? ""])]).join("\n"));
 }
 
 /** `exwave functions secrets set KEY=VALUE… [--env-file .env.production]`. */
@@ -81,6 +86,7 @@ export async function secretsSet(config: Config, pairs: string[], envFile: strin
   }
   const client = api(config, fetchImpl);
   for (const k of keys) await client.setSecret(k, values[k]!);
+  if (out.json) return printJson(out, { ok: true, set: keys });
   out.out(`Set ${keys.join(", ")}. Running functions pick them up within a few seconds.`);
 }
 
@@ -89,5 +95,6 @@ export async function secretsUnset(config: Config, keys: string[], out: Output, 
   keys.forEach(assertSecretKey);
   const client = api(config, fetchImpl);
   for (const k of keys) await client.unsetSecret(k);
+  if (out.json) return printJson(out, { ok: true, removed: keys });
   out.out(`Removed ${keys.join(", ")}.`);
 }

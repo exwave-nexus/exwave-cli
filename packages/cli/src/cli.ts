@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { login, logout, whoami } from "./commands/account.js";
 import { authServe } from "./commands/auth-serve.js";
+import { areaHelp, areasSummary, findCommand, isArea, NOT_YET, runApi, runCommand } from "./commands/api.js";
 import { deploy } from "./commands/deploy.js";
 import { envList, envShow, envWrite, runWithEnv, use } from "./commands/env.js";
 import { logs } from "./commands/logs.js";
@@ -9,7 +10,7 @@ import { newFunction } from "./commands/new.js";
 import { serve } from "./commands/serve.js";
 import { loadConfig } from "./config.js";
 import { cliVersion, type Context, systemContext } from "./context.js";
-import { CliError } from "./errors.js";
+import { CliError, EXIT, UsageError } from "./errors.js";
 import { consoleOutput, type Output } from "./output.js";
 import { bindRemote } from "./remote.js";
 
@@ -46,22 +47,54 @@ Functions: exwave functions <command>
   secrets set KEY=VALUE… [--env-file <file>]
   secrets unset KEY…
   logs <name> [--follow] [--since 1h] [--level error] [--contains text] [--request-id req_…] [--limit 100]
+  get, update, overview, deployment   See: exwave functions --help
+
+Everything else in Nexus, through https://api.exwave.net (exwave <area> --help):
+${areasSummary()}
+
+  api list | api <operationId> | api <METHOD> </v1/path>
+                                Any operation of the developer API
+
+Not in the API yet, so only in Nexus:
+${NOT_YET}
 
 Global options:
   --env <name>                  The env to use (else EXWAVE_ENV, .exwave/env.json, your default, the org default)
   --org <slug>                  The organization, when several have a match
   --platform <slug|uuid>        Overrides EXWAVE_PLATFORM, exwave.json and the env
+  --json                        Print JSON instead of text (errors too, on stderr)
   -h, --help, -v, --version
+
+Exit codes: 0 ok, 1 error, 2 usage, 3 not signed in (401), 4 permission denied (403),
+5 not found (404), 6 conflict (409, 412), 7 invalid request (400, 422), 8 rate limited (429),
+9 Exwave unavailable (5xx, network).
 
 Environment:
   EXWAVE_API_KEY                Organization API key (exn_…), for CI; takes precedence over exwave login
   EXWAVE_ENV                    Env name
   EXWAVE_PLATFORM               Platform slug or UUID
   EXWAVE_LOGS_API_KEY           Separate key for logs, if you keep them apart
-  EXWAVE_NEXUS_URL, EXWAVE_FUNCTIONS_API_URL, EXWAVE_LOGS_URL   Override the endpoints
+  EXWAVE_API_URL                The developer API (default https://api.exwave.net)
+  EXWAVE_NEXUS_URL              Nexus, for the device approval page (default https://nexus.exwave.net)
   EXWAVE_EDGE_RUNTIME_BIN       Use a local edge-runtime binary instead of Docker to bundle
   EXWAVE_CREDENTIALS_STORE=file Keep login keys in ~/.config/exwave/credentials.json (0600), not the keychain
 `;
+
+const FUNCTIONS_HELP = `exwave functions: Exwave Functions
+
+  new <name>                    Create functions/<name>/index.ts (and the project, if needed)
+  serve [--port 9000] [--env-file .env.local] [--player <player id>]
+  deploy [name…] [--no-activate] [--source-version <text>]
+  list | deployments <name> | rollback <name> [version|id] | delete <name> --yes
+  secrets list | secrets set KEY=VALUE… [--env-file <file>] | secrets unset KEY…
+  logs <name> [--follow] [--since 1h] [--level error] [--contains text] [--request-id req_…] [--limit 100]
+
+${areaHelp("functions")}
+`;
+
+/** Commands written by hand; everything else under an area is an API command. */
+const HAND_FUNCTIONS = new Set(["new", "serve", "deploy", "list", "ls", "deployments", "rollback", "delete", "secrets", "logs"]);
+const HAND_GROUPS = new Set(["login", "logout", "whoami", "use", "run", "env", "auth"]);
 
 function parse(argv: string[]) {
   return parseArgs({
@@ -89,6 +122,7 @@ function parse(argv: string[]) {
       contains: { type: "string" },
       "request-id": { type: "string" },
       limit: { type: "string" },
+      json: { type: "boolean" },
     },
   });
 }
@@ -96,8 +130,30 @@ function parse(argv: string[]) {
 function port(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   const n = Number(value);
-  if (!Number.isInteger(n) || n < 0 || n > 65535) throw new CliError(`Invalid --port "${value}".`);
+  if (!Number.isInteger(n) || n < 0 || n > 65535) throw new UsageError(`Invalid --port "${value}".`);
   return n;
+}
+
+/** Prints an error: text, or with --json one JSON object on stderr. Returns the exit code. */
+function fail(out: Output, e: CliError, json: boolean): number {
+  if (json) {
+    const api = e.apiError;
+    out.err(
+      JSON.stringify({
+        error: {
+          code: api?.code ?? (e.exitCode === EXIT.usage ? "usage" : "cli_error"),
+          message: e.message,
+          status: api?.status,
+          request_id: api?.request_id,
+          details: api?.details,
+          exit_code: e.exitCode,
+        },
+      }),
+    );
+  } else {
+    out.err(`Error: ${e.message}`);
+  }
+  return e.exitCode;
 }
 
 export async function main(
@@ -111,23 +167,56 @@ export async function main(
   const dash = argv.indexOf("--");
   const own = dash >= 0 ? argv.slice(0, dash) : argv;
   const passthrough = dash >= 0 ? argv.slice(dash + 1) : [];
+  const json = own.includes("--json");
+  const output: Output = json ? { ...out, json: true, color: false } : out;
+  const ctx: Context = { ...systemContext(cwd, env, output), ...overrides, out: output };
+
+  // API commands (exwave <area> <command> …, exwave api …) parse their own flags.
+  const [first, second] = argv;
+  const area = first === "fn" ? "functions" : first;
+  const wantsHelp = (rest: string[]) => rest.length === 0 || rest.every((a) => a === "--help" || a === "-h");
+  try {
+    if (first === "api") return await runApi(ctx, argv.slice(1));
+    if (first === "help") {
+      if (second === "functions" || second === "fn") output.out(FUNCTIONS_HELP);
+      else if (isArea(second)) output.out(areaHelp(second!));
+      else output.out(HELP);
+      return EXIT.ok;
+    }
+    if (area === "functions" && (second === undefined || second === "--help" || second === "-h")) {
+      output.out(FUNCTIONS_HELP);
+      return EXIT.ok;
+    }
+    if (area && isArea(area) && !HAND_GROUPS.has(area) && !(area === "functions" && HAND_FUNCTIONS.has(second ?? ""))) {
+      const words = [area, ...argv.slice(1)];
+      const found = findCommand(words);
+      if (found) return await runCommand(ctx, found.entry, found.rest);
+      if (wantsHelp(argv.slice(1))) {
+        output.out(areaHelp(area));
+        return EXIT.ok;
+      }
+      throw new UsageError(`Unknown command "${words.filter((w) => !w.startsWith("-")).slice(0, 3).join(" ")}".\n\n${areaHelp(area)}`);
+    }
+  } catch (e) {
+    if (e instanceof CliError) return fail(output, e, json);
+    throw e;
+  }
+
   let parsed;
   try {
     parsed = parse(own);
   } catch (e) {
-    out.err(`${(e as Error).message}\n\n${HELP}`);
-    return 2;
+    return fail(output, new UsageError(`${(e as Error).message}${json ? "" : `\n\n${HELP}`}`), json);
   }
   const { values: v, positionals: p } = parsed;
   if (v.version) {
-    out.out(cliVersion());
-    return 0;
+    output.out(json ? JSON.stringify({ version: cliVersion() }) : cliVersion());
+    return EXIT.ok;
   }
   if (v.help || p.length === 0) {
-    out.out(HELP);
-    return 0;
+    output.out(HELP);
+    return EXIT.ok;
   }
-  const ctx: Context = { ...systemContext(cwd, env, out), ...overrides };
   const envFlags = { env: v.env, org: v.org };
   const [group, command, ...args] = p;
   try {
@@ -160,27 +249,19 @@ export async function main(
             await envWrite(ctx, { ...envFlags, file: v.file, yes: v.yes });
             return 0;
           default:
-            out.err(`Unknown command "env ${command}".\n\n${HELP}`);
-            return 2;
+            throw new UsageError(`Unknown command "env ${command}".\n\n${HELP}`);
         }
       case "auth":
-        if (command !== "serve") {
-          out.err(`Unknown command "auth ${command ?? ""}".\n\n${HELP}`);
-          return 2;
-        }
+        if (command !== "serve") throw new UsageError(`Unknown command "auth ${command ?? ""}".\n\n${HELP}`);
         return await authServe(ctx, { ...envFlags, port: port(v.port), platform: v.platform });
       case "functions":
       case "fn":
         return await functions(ctx, command, args, v, envFlags);
       default:
-        out.err(`Unknown command "${group}".\n\n${HELP}`);
-        return 2;
+        throw new UsageError(`Unknown command "${group}".\n\n${HELP}`);
     }
   } catch (e) {
-    if (e instanceof CliError) {
-      out.err(`Error: ${e.message}`);
-      return e.exitCode;
-    }
+    if (e instanceof CliError) return fail(output, e, json);
     throw e;
   }
 }
@@ -196,7 +277,7 @@ async function functions(
   const config = loadConfig(ctx.cwd, env, { platform: v.platform });
   const need = (what: string) => {
     const a = args[0];
-    if (!a) throw new CliError(`Missing ${what}. See: exwave --help`);
+    if (!a) throw new UsageError(`Missing ${what}. See: exwave functions --help`);
     return a;
   };
   /** The platform and key for commands that call Exwave (section 3.4). */
@@ -240,7 +321,7 @@ async function functions(
       if (sub === "list" || sub === "ls" || sub === undefined) await secretsList(config, out);
       else if (sub === "set") await secretsSet(config, rest, v["env-file"], out);
       else if (sub === "unset" || sub === "rm") await secretsUnset(config, rest, out);
-      else throw new CliError(`Unknown secrets command "${sub}".`);
+      else throw new UsageError(`Unknown secrets command "${sub}".`);
       return 0;
     }
     case "logs":
@@ -255,7 +336,6 @@ async function functions(
       });
       return 0;
     default:
-      out.err(`Unknown command "functions ${command ?? ""}".\n\n${HELP}`);
-      return 2;
+      throw new UsageError(`Unknown command "functions ${command ?? ""}".\n\n${FUNCTIONS_HELP}`);
   }
 }

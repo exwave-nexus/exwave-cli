@@ -9,7 +9,7 @@ calling player already verified).
 | Path | Published as | What it is |
 | --- | --- | --- |
 | `packages/functions` | `@exwave-nexus/functions` | `defineFunction`, `ctx` (`player`, `log`, `env`, ids), `json`, `HttpError`, and `database()` from `@exwave-nexus/functions/db` |
-| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs`, and one command per developer API operation (`exwave platforms`, `fleets`, `postgres`, `billing`, `logs`, `assets`, `players`… and `exwave api`) |
+| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs`, and one command per developer API operation, grouped by service (`exwave platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`, and `exwave api`) |
 | `templates/starter` | bundled in the CLI | What `exwave functions new` creates in an empty folder |
 
 ## A function
@@ -86,33 +86,48 @@ so tokens, headers and logs match production) and prints its publishable key.
 
 ## Everything in Nexus
 
-Every operation of the [developer API](https://www.exwave.net/docs/api/) has a command:
-platforms, fleets and rollouts, game servers, images, shards, your own servers, PostgreSQL,
-billing, Functions, Logs, Asset Storage, managed auth, players, player groups, player
-access tokens, environments, the organization and your own CLI logins. All of them go
-to `https://api.exwave.net` (`EXWAVE_API_URL` to override) with your `exwave login` key
-or `EXWAVE_API_KEY`.
+Every operation of the [developer API](https://www.exwave.net/docs/api/) has a command.
+Commands are grouped by service, then by resource, then the action:
+
+| Service | Groups |
+| --- | --- |
+| `exwave platforms` | list, create, setup, services, deletion, delete |
+| `exwave auth` | `serve` (local mock), `settings`, `emails`, `branding` (`logo`), `players`, `groups` (`members`), `tokens` |
+| `exwave postgres` | list, get, create, delete, url |
+| `exwave functions` | new, serve, deploy, list, get, update, overview, rollback, delete, logs, `deployments`, `secrets` |
+| `exwave logs` | query, tail, usage, `labels`, `settings`, `push` |
+| `exwave assets` | `files`, `uploads`, `storage`, `rules`, usage |
+| `exwave game-servers` | `fleets` (`rollouts`), `instances`, `images`, `shards` |
+| `exwave byos` | `servers`, `enrollments`, `ssh-enrollments`, runtime, update-window |
+| `exwave billing` | get, credits, `invoices`, `plan`, `overage-cap`, portal, setup |
+| `exwave env` | list, show, write, get, create, update, delete, resolve |
+| `exwave org` | `business-details`, `cli-logins`, `default-env`, deletion, delete |
+| `exwave me` | get, `cli-logins`, `default-env` |
+
+All of them go to `https://api.exwave.net` (`EXWAVE_API_URL` to override) with your
+`exwave login` key or `EXWAVE_API_KEY`. `--help` works at every level.
 
 ```sh
-exwave --help                                   # the areas
-exwave fleets --help                            # an area's commands
-exwave fleets rollouts create --help            # arguments, flags and body fields
+exwave --help                                   # the services
+exwave auth --help                              # a service's groups and commands
+exwave auth players --help                      # one group
+exwave game-servers fleets rollouts create --help   # arguments, flags and body fields
 exwave platforms create --name "My game"
-exwave fleets list --platform my-game
-exwave fleets rollouts create flt_… --oci-image-id img_… --expected-revision 3 --expected-active-rollout-id null
-exwave postgres url db_… --role app --json
-exwave billing invoice-pdf in_… --output invoice.pdf
-exwave players list --search @example.com --all
+exwave auth players list --search @example.com --all
+exwave auth players lock <player_id>
+exwave postgres url <database_id> --role app --json
+exwave game-servers fleets rollouts create <fleet_id> --oci-image-id <image_id> --expected-revision 3 --expected-active-rollout-id null
+exwave billing invoices pdf <invoice_id> --output invoice.pdf
 exwave logs tail --level error
 exwave api GET /v1/platforms/my-game/fleets     # any operation, by path
-exwave api platforms.fleets.get flt_…           # or by operationId
+exwave api platforms.fleets.get <fleet_id>      # or by operationId
 exwave api list                                 # every operation and its command
 ```
 
-- A command is a few words, then the operation's path parameters as arguments. The
+- A command is its words, then the operation's path parameters as arguments. The
   platform comes from `--platform`, `EXWAVE_PLATFORM`, `exwave.json` or the env, as for
-  Functions; calls that name no platform (`platforms list`, `org`, `environments`, `me`)
-  take `--org` when you are logged in to several organizations.
+  Functions; calls that name no platform (`platforms list`, `org`, `env`, `me`) take
+  `--org` when you are logged in to several organizations.
 - Query parameters and the JSON body's top-level fields are flags (`--oci-image-id`,
   `--compute-units 2`, `--ports '[…]'`; values are converted by the field's type). For
   the whole body: `--data '{…}'`, `--data @body.json` or `--data -`; for nested fields:
@@ -124,7 +139,8 @@ exwave api list                                 # every operation and its comman
 - `--json` prints the API's answer as is, and errors as one JSON object on stderr:
   `{"error": {"code", "message", "status", "request_id", "exit_code"}}`.
 - The commands come from the API spec bundled in the CLI (`src/generated/operations.ts`,
-  built by `pnpm spec:sync`). A test fails when an operation has no command.
+  built by `pnpm spec:sync`) and the tree in `src/commands-table.ts`. A test fails when an
+  operation has no command.
 
 ### Exit codes
 

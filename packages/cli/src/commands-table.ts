@@ -14,27 +14,58 @@ export interface CommandEntry {
   confirm?: boolean;
 }
 
-/** Areas, in the order `exwave --help` lists them. */
+/** Top-level command groups, one per service, in the order `exwave --help` lists them. */
 export const AREAS: { name: string; title: string }[] = [
   { name: "platforms", title: "Platforms" },
-  { name: "fleets", title: "Fleets and rollouts" },
-  { name: "instances", title: "Game servers (instances)" },
-  { name: "images", title: "Images" },
-  { name: "shards", title: "Shards" },
-  { name: "servers", title: "Your own servers (BYOS)" },
-  { name: "postgres", title: "PostgreSQL" },
-  { name: "billing", title: "Billing" },
-  { name: "functions", title: "Functions (more in: exwave functions --help)" },
-  { name: "logs", title: "Logs" },
-  { name: "assets", title: "Asset Storage" },
-  { name: "managed-auth", title: "Managed auth (player sign-in, emails, branding)" },
-  { name: "players", title: "Players" },
-  { name: "player-groups", title: "Player groups" },
-  { name: "player-tokens", title: "Player access tokens" },
-  { name: "environments", title: "Environments (more in: exwave env --help)" },
-  { name: "org", title: "Organization" },
+  { name: "auth", title: "Auth: managed sign-in, emails, branding, players, groups, tokens" },
+  { name: "postgres", title: "PostgreSQL databases" },
+  { name: "functions", title: "Exwave Functions" },
+  { name: "logs", title: "Exwave Logs" },
+  { name: "assets", title: "Asset Storage: files, rules, usage" },
+  { name: "game-servers", title: "Game Servers: fleets, rollouts, instances, images, shards" },
+  { name: "byos", title: "Bring your own servers: servers and enrollments" },
+  { name: "billing", title: "Billing: plan, credits, invoices" },
+  { name: "env", title: "Environments" },
+  { name: "org", title: "Your organization" },
   { name: "me", title: "You" },
 ];
+
+/** Titles of the second-level groups, for `exwave <area> --help`. */
+export const GROUPS: Record<string, string> = {
+  "auth settings": "Managed auth settings",
+  "auth emails": "Player emails",
+  "auth branding": "Email branding",
+  "auth branding logo": "Email logo",
+  "auth players": "Players",
+  "auth groups": "Player groups",
+  "auth groups members": "Player group members",
+  "auth tokens": "Player access tokens",
+  "functions deployments": "Function deployments",
+  "functions secrets": "Function secrets",
+  "logs labels": "Log labels",
+  "logs settings": "Logs settings",
+  "logs push": "Push log lines",
+  "assets files": "Files",
+  "assets uploads": "Uploads",
+  "assets storage": "Storage",
+  "assets rules": "Access rules",
+  "game-servers fleets": "Fleets",
+  "game-servers fleets rollouts": "Rollouts",
+  "game-servers instances": "Running game servers",
+  "game-servers images": "Images",
+  "game-servers shards": "Shards",
+  "byos servers": "Your servers",
+  "byos enrollments": "Enrollments",
+  "byos ssh-enrollments": "SSH enrollments",
+  "billing invoices": "Invoices",
+  "billing plan": "Plan changes",
+  "billing overage-cap": "Weekly overage limit",
+  "org business-details": "Business details",
+  "org cli-logins": "CLI logins",
+  "org default-env": "Default environment",
+  "me cli-logins": "Your CLI logins",
+  "me default-env": "Your default environment",
+};
 
 const c = (words: string, op: string, extra: Omit<CommandEntry, "words" | "op"> = {}): CommandEntry => ({
   words: words.split(" "),
@@ -43,7 +74,7 @@ const c = (words: string, op: string, extra: Omit<CommandEntry, "words" | "op"> 
 });
 
 export const COMMANDS: CommandEntry[] = [
-  // Platforms (Nexus)
+  // exwave platforms
   c("platforms list", "cli.platforms.list"),
   c("platforms create", "platforms.create"),
   c("platforms setup", "platforms.setup"),
@@ -51,88 +82,71 @@ export const COMMANDS: CommandEntry[] = [
   c("platforms deletion", "platforms.deletion.inspect"),
   c("platforms delete", "platforms.delete", { confirm: true }),
 
-  // Fleets, rollouts, instances, images, shards
-  c("fleets list", "platforms.fleets.list"),
-  c("fleets get", "platforms.fleets.get"),
-  c("fleets create", "platforms.fleets.create"),
-  c("fleets update", "platforms.fleets.update"),
-  c("fleets delete", "platforms.fleets.delete", { confirm: true }),
-  c("fleets runs-on", "platforms.fleets.runs_on.update"),
-  c("fleets rollouts list", "platforms.fleets.rollouts.list"),
-  c("fleets rollouts get", "platforms.fleets.rollouts.get"),
-  c("fleets rollouts create", "platforms.fleets.rollouts.create"),
-  c("fleets rollouts pause", "platforms.fleets.rollouts.pause"),
-  c("fleets rollouts resume", "platforms.fleets.rollouts.resume"),
-  c("fleets rollouts rollback", "platforms.fleets.rollouts.roll_back"),
-  c("instances list", "platforms.instances.list"),
-  c("instances get", "platforms.instances.get"),
-  c("instances logs", "platforms.instances.logs.list"),
-  c("instances stop", "platforms.instances.stop", { confirm: true }),
-  c("images list", "platforms.images.list"),
-  c("shards list", "platforms.shards.list"),
-  c("shards create", "platforms.shards.create"),
+  // exwave auth (`auth serve` is hand-written)
+  c("auth settings get", "getManagedAuth"),
+  c("auth settings enable", "enableManagedAuth"),
+  c("auth settings update", "updateManagedAuth"),
+  c("auth emails get", "getManagedAuthEmails"),
+  c("auth emails set", "setManagedAuthEmailText"),
+  c("auth emails reset", "resetManagedAuthEmailText"),
+  c("auth emails test", "sendManagedAuthTestEmail"),
+  c("auth branding get", "getManagedAuthBranding"),
+  c("auth branding set", "setManagedAuthBranding"),
+  c("auth branding reset", "resetManagedAuthBranding"),
+  c("auth branding logo set", "setManagedAuthLogo"),
+  c("auth branding logo remove", "removeManagedAuthLogo"),
+  c("auth players list", "listPlayers"),
+  c("auth players lookup", "lookUpPlayer"),
+  c("auth players get", "getPlayer"),
+  c("auth players delete", "deletePlayer", { confirm: true }),
+  c("auth players lock", "lockPlayer"),
+  c("auth players unlock", "unlockPlayer"),
+  c("auth players password-reset", "sendPlayerPasswordReset"),
+  c("auth groups list", "listPlayerGroups"),
+  c("auth groups get", "getPlayerGroup"),
+  c("auth groups create", "createPlayerGroup"),
+  c("auth groups update", "updatePlayerGroup"),
+  c("auth groups delete", "deletePlayerGroup", { confirm: true }),
+  c("auth groups members list", "listPlayerGroupMembers"),
+  c("auth groups members get", "getPlayerGroupMember"),
+  c("auth groups members add", "setPlayerGroupMember"),
+  c("auth groups members remove", "removePlayerGroupMember"),
+  c("auth tokens trusted", "issueTrustedPlayerAccessToken"),
+  c("auth tokens dev", "issueDevPlayerAccessToken"),
 
-  // Your own servers (BYOS)
-  c("servers list", "platforms.servers.list"),
-  c("servers get", "platforms.servers.get"),
-  c("servers delete", "platforms.servers.delete", { confirm: true }),
-  c("servers cordon", "platforms.servers.cordon"),
-  c("servers check-ports", "platforms.servers.port_checks.create"),
-  c("servers runtime", "platforms.servers.runtime.get"),
-  c("servers update-window", "platforms.servers.update_window.set"),
-  c("servers enroll", "platforms.servers.enrollments.create"),
-  c("servers enrollment", "platforms.servers.enrollments.get"),
-  c("servers enrollment-cancel", "platforms.servers.enrollments.delete", { confirm: true }),
-  c("servers ssh-enroll", "platforms.servers.ssh_enrollments.create"),
-  c("servers ssh-enrollment", "platforms.servers.ssh_enrollments.get"),
-  c("servers ssh-enrollment-log", "platforms.servers.ssh_enrollments.log.list"),
-  c("servers ssh-enrollment-target", "platforms.servers.ssh_enrollments.target.set"),
-  c("servers ssh-enrollment-consent", "platforms.servers.ssh_enrollments.consent"),
-
-  // PostgreSQL
+  // exwave postgres
   c("postgres list", "platforms.postgresql.list"),
   c("postgres get", "platforms.postgresql.get"),
   c("postgres create", "platforms.postgresql.create"),
   c("postgres delete", "platforms.postgresql.delete", { confirm: true }),
   c("postgres url", "platforms.postgresql.connection"),
 
-  // Billing
-  c("billing get", "platforms.billing.get"),
-  c("billing credits", "platforms.billing.credits.get"),
-  c("billing invoices", "platforms.billing.invoices.list"),
-  c("billing invoice-pdf", "platforms.billing.invoices.document"),
-  c("billing overage-cap", "platforms.billing.overage_cap.set"),
-  c("billing plan-preview", "platforms.billing.plan_changes.preview"),
-  c("billing plan-change", "platforms.billing.plan_changes.create", { confirm: true }),
-  c("billing cancel-scheduled-change", "platforms.billing.scheduled_change.cancel"),
-  c("billing portal", "platforms.billing.portal_sessions.create"),
-  c("billing setup", "platforms.billing.setup_sessions.create"),
-
-  // Functions (the hand-written ones are in cli.ts)
+  // exwave functions (new, serve, deploy, list, rollback, delete, logs, secrets and
+  // `deployments <name>` are hand-written in cli.ts)
   c("functions get", "functions.get"),
   c("functions update", "functions.update"),
   c("functions overview", "functions.overview.get"),
-  c("functions deployment", "functions.deployments.get"),
+  c("functions deployments get", "functions.deployments.get"),
 
-  // Logs
+  // exwave logs
   c("logs query", "logs_query"),
   c("logs tail", "logs_tail"),
-  c("logs label-values", "logs_list_label_values"),
+  c("logs labels values", "logs_list_label_values"),
   c("logs usage", "logs_get_usage"),
-  c("logs settings", "logs_get_settings"),
-  c("logs settings-update", "logs_update_settings"),
-  c("logs push", "logs_push_json"),
-  c("logs push-loki", "logs_push_loki"),
-  c("logs push-otlp", "logs_push_otlp"),
+  c("logs settings get", "logs_get_settings"),
+  c("logs settings update", "logs_update_settings"),
+  c("logs push json", "logs_push_json"),
+  c("logs push loki", "logs_push_loki"),
+  c("logs push otlp", "logs_push_otlp"),
 
-  // Asset Storage
-  c("assets list", "list_asset_files"),
-  c("assets delete", "delete_asset_file", { confirm: true }),
-  c("assets download-urls", "sign_asset_downloads"),
-  c("assets upload-start", "create_asset_upload"),
-  c("assets upload-complete", "complete_asset_upload"),
-  c("assets storage", "get_asset_storage"),
-  c("assets enable", "enable_asset_storage"),
+  // exwave assets
+  c("assets files list", "list_asset_files"),
+  c("assets files delete", "delete_asset_file", { confirm: true }),
+  c("assets files download-urls", "sign_asset_downloads"),
+  c("assets uploads start", "create_asset_upload"),
+  c("assets uploads complete", "complete_asset_upload"),
+  c("assets storage get", "get_asset_storage"),
+  c("assets storage enable", "enable_asset_storage"),
   c("assets usage", "get_asset_usage"),
   c("assets rules list", "list_asset_rules"),
   c("assets rules create", "create_asset_rule"),
@@ -141,69 +155,90 @@ export const COMMANDS: CommandEntry[] = [
   c("assets rules test", "test_asset_rules"),
   c("assets rules templates", "list_asset_rule_templates"),
 
-  // Managed auth
-  c("managed-auth get", "getManagedAuth"),
-  c("managed-auth enable", "enableManagedAuth"),
-  c("managed-auth update", "updateManagedAuth"),
-  c("managed-auth emails", "getManagedAuthEmails"),
-  c("managed-auth email-set", "setManagedAuthEmailText"),
-  c("managed-auth email-reset", "resetManagedAuthEmailText"),
-  c("managed-auth email-test", "sendManagedAuthTestEmail"),
-  c("managed-auth branding", "getManagedAuthBranding"),
-  c("managed-auth branding-set", "setManagedAuthBranding"),
-  c("managed-auth branding-reset", "resetManagedAuthBranding"),
-  c("managed-auth logo-set", "setManagedAuthLogo"),
-  c("managed-auth logo-remove", "removeManagedAuthLogo"),
+  // exwave game-servers
+  c("game-servers fleets list", "platforms.fleets.list"),
+  c("game-servers fleets get", "platforms.fleets.get"),
+  c("game-servers fleets create", "platforms.fleets.create"),
+  c("game-servers fleets update", "platforms.fleets.update"),
+  c("game-servers fleets delete", "platforms.fleets.delete", { confirm: true }),
+  c("game-servers fleets runs-on", "platforms.fleets.runs_on.update"),
+  c("game-servers fleets rollouts list", "platforms.fleets.rollouts.list"),
+  c("game-servers fleets rollouts get", "platforms.fleets.rollouts.get"),
+  c("game-servers fleets rollouts create", "platforms.fleets.rollouts.create"),
+  c("game-servers fleets rollouts pause", "platforms.fleets.rollouts.pause"),
+  c("game-servers fleets rollouts resume", "platforms.fleets.rollouts.resume"),
+  c("game-servers fleets rollouts rollback", "platforms.fleets.rollouts.roll_back"),
+  c("game-servers instances list", "platforms.instances.list"),
+  c("game-servers instances get", "platforms.instances.get"),
+  c("game-servers instances logs", "platforms.instances.logs.list"),
+  c("game-servers instances stop", "platforms.instances.stop", { confirm: true }),
+  c("game-servers images list", "platforms.images.list"),
+  c("game-servers shards list", "platforms.shards.list"),
+  c("game-servers shards create", "platforms.shards.create"),
 
-  // Players
-  c("players list", "listPlayers"),
-  c("players lookup", "lookUpPlayer"),
-  c("players get", "getPlayer"),
-  c("players delete", "deletePlayer", { confirm: true }),
-  c("players lock", "lockPlayer"),
-  c("players unlock", "unlockPlayer"),
-  c("players password-reset", "sendPlayerPasswordReset"),
+  // exwave byos
+  c("byos servers list", "platforms.servers.list"),
+  c("byos servers get", "platforms.servers.get"),
+  c("byos servers delete", "platforms.servers.delete", { confirm: true }),
+  c("byos servers cordon", "platforms.servers.cordon"),
+  c("byos servers check-ports", "platforms.servers.port_checks.create"),
+  c("byos runtime", "platforms.servers.runtime.get"),
+  c("byos update-window", "platforms.servers.update_window.set"),
+  c("byos enrollments create", "platforms.servers.enrollments.create"),
+  c("byos enrollments get", "platforms.servers.enrollments.get"),
+  c("byos enrollments cancel", "platforms.servers.enrollments.delete", { confirm: true }),
+  c("byos ssh-enrollments create", "platforms.servers.ssh_enrollments.create"),
+  c("byos ssh-enrollments get", "platforms.servers.ssh_enrollments.get"),
+  c("byos ssh-enrollments log", "platforms.servers.ssh_enrollments.log.list"),
+  c("byos ssh-enrollments target", "platforms.servers.ssh_enrollments.target.set"),
+  c("byos ssh-enrollments consent", "platforms.servers.ssh_enrollments.consent"),
 
-  // Player groups
-  c("player-groups list", "listPlayerGroups"),
-  c("player-groups get", "getPlayerGroup"),
-  c("player-groups create", "createPlayerGroup"),
-  c("player-groups update", "updatePlayerGroup"),
-  c("player-groups delete", "deletePlayerGroup", { confirm: true }),
-  c("player-groups members", "listPlayerGroupMembers"),
-  c("player-groups member", "getPlayerGroupMember"),
-  c("player-groups add", "setPlayerGroupMember"),
-  c("player-groups remove", "removePlayerGroupMember"),
+  // exwave billing
+  c("billing get", "platforms.billing.get"),
+  c("billing credits", "platforms.billing.credits.get"),
+  c("billing invoices list", "platforms.billing.invoices.list"),
+  c("billing invoices pdf", "platforms.billing.invoices.document"),
+  c("billing overage-cap set", "platforms.billing.overage_cap.set"),
+  c("billing plan preview", "platforms.billing.plan_changes.preview"),
+  c("billing plan change", "platforms.billing.plan_changes.create", { confirm: true }),
+  c("billing plan cancel-scheduled", "platforms.billing.scheduled_change.cancel"),
+  c("billing portal", "platforms.billing.portal_sessions.create"),
+  c("billing setup", "platforms.billing.setup_sessions.create"),
 
-  // Player access tokens
-  c("player-tokens trusted", "issueTrustedPlayerAccessToken"),
-  c("player-tokens dev", "issueDevPlayerAccessToken"),
+  // exwave env (list, show and write are hand-written)
+  c("env get", "environments.get"),
+  c("env create", "environments.create"),
+  c("env update", "environments.update"),
+  c("env delete", "environments.delete", { confirm: true }),
+  c("env resolve", "cli.environments.resolve"),
 
-  // Environments (env list/show/write and use are hand-written)
-  c("environments list", "cli.environments.list"),
-  c("environments get", "environments.get"),
-  c("environments create", "environments.create"),
-  c("environments update", "environments.update"),
-  c("environments delete", "environments.delete", { confirm: true }),
-  c("environments resolve", "cli.environments.resolve"),
-
-  // Organization
-  c("org business-details", "organization.business_details.get"),
-  c("org business-details-save", "organization.business_details.save"),
-  c("org cli-logins", "organization.cli_logins.list"),
-  c("org cli-login-revoke", "organization.cli_logins.revoke", { confirm: true }),
-  c("org default-env", "organization.default_environment.set"),
-  c("org default-env-clear", "organization.default_environment.clear"),
+  // exwave org
+  c("org business-details get", "organization.business_details.get"),
+  c("org business-details save", "organization.business_details.save"),
+  c("org cli-logins list", "organization.cli_logins.list"),
+  c("org cli-logins revoke", "organization.cli_logins.revoke", { confirm: true }),
+  c("org default-env set", "organization.default_environment.set"),
+  c("org default-env clear", "organization.default_environment.clear"),
   c("org deletion", "organization.deletion.inspect"),
   c("org delete", "organization.delete", { confirm: true }),
 
-  // You
+  // exwave me
   c("me get", "cli.me"),
-  c("me cli-logins", "me.cli_logins.list"),
-  c("me sign-out", "me.cli_logins.sign_out"),
-  c("me default-env", "me.default_environment.set"),
-  c("me default-env-clear", "me.default_environment.clear"),
+  c("me cli-logins list", "me.cli_logins.list"),
+  c("me cli-logins sign-out", "me.cli_logins.sign_out"),
+  c("me default-env set", "me.default_environment.set"),
+  c("me default-env clear", "me.default_environment.clear"),
 ];
+
+/**
+ * Hand-written subcommands, by area: these words go to cli.ts instead of the table.
+ * `undefined` is the area alone (`exwave env` lists envs).
+ */
+export const HAND_SUBCOMMANDS: Record<string, (string | undefined)[]> = {
+  functions: ["new", "serve", "deploy", "list", "ls", "deployments", "rollback", "delete", "secrets", "logs"],
+  env: [undefined, "list", "ls", "show", "write"],
+  auth: ["serve"],
+};
 
 /** Operations with a hand-written command only, and that command. */
 export const HAND_WRITTEN: Record<string, string> = {
@@ -217,6 +252,7 @@ export const HAND_WRITTEN: Record<string, string> = {
   "functions.secrets.list": "exwave functions secrets list",
   "functions.secrets.set": "exwave functions secrets set",
   "functions.secrets.delete": "exwave functions secrets unset",
+  "cli.environments.list": "exwave env list",
 };
 
 /**

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { extname } from "node:path";
 import { type CallInput, type CallResult, ApiClient } from "../client.js";
-import { AREAS, type CommandEntry, COMMANDS, HAND_WRITTEN, NOT_YET_IN_THE_API } from "../commands-table.js";
+import { AREAS, type CommandEntry, COMMANDS, GROUPS, HAND_WRITTEN, NOT_YET_IN_THE_API } from "../commands-table.js";
 import { loadConfig } from "../config.js";
 import type { Context } from "../context.js";
 import { CliError, EXIT, UsageError } from "../errors.js";
@@ -40,10 +40,6 @@ export function findCommand(argv: string[]): { entry: CommandEntry; rest: string
     if (entry.words.every((w, i) => argv[i] === w) && (!best || entry.words.length > best.words.length)) best = entry;
   }
   return best ? { entry: best, rest: argv.slice(best.words.length) } : undefined;
-}
-
-export function isArea(word: string | undefined): boolean {
-  return Boolean(word && COMMANDS.some((c) => c.words[0] === word));
 }
 
 /** The arguments a command takes: its path parameters, except `{platform}`. */
@@ -491,28 +487,87 @@ export function commandHelp(op: Operation, entry: CommandEntry): string {
   return lines.join("\n");
 }
 
-export function areaHelp(area: string): string {
-  const title = AREAS.find((a) => a.name === area)?.title ?? area;
-  const entries = COMMANDS.filter((c) => c.words[0] === area);
-  const rows = entries.map((e) => {
-    const op = findOperation(e.op)!;
-    return [`  ${usageLine(op, e).replace(/ \[flags\]$/, "")}`, op.summary ?? op.id];
-  });
-  const width = Math.max(...rows.map((r) => r[0]!.length));
-  return [
-    `${title}: exwave ${area} <command>`,
-    "",
-    ...rows.map(([a, b]) => `${a!.padEnd(width)}  ${b}`),
-    "",
-    `Each command takes --help, --json and${area === "org" || area === "me" || area === "environments" || area === "platforms" ? " --org" : " --platform"}.`,
-  ].join("\n");
+/** Hand-written commands shown in their area's help, next to the API ones. */
+const HAND_HELP: Record<string, [string, string][]> = {
+  auth: [["auth serve [--port 4010] [--platform <slug|uuid>]", "Run the local auth mock for the env's platform"]],
+  functions: [
+    ["functions new <name>", "Create functions/<name>/index.ts (and the project, if needed)"],
+    ["functions serve [--port 9000] [--env-file .env.local] [--player <id>]", "Run every function locally on the same runtime as Exwave"],
+    ["functions deploy [name…] [--no-activate] [--source-version <text>]", "Bundle and deploy (all functions when no name is given)"],
+    ["functions list", "List deployed functions"],
+    ["functions rollback <name> [version|id]", "Make an earlier version live (the previous one by default)"],
+    ["functions delete <name> --yes", "Delete a function and all its versions"],
+    ["functions logs <name> [--follow] [--since 1h] [--level error]", "Read or follow a function's logs"],
+  ],
+  "functions deployments": [["functions deployments list <name>", "List a function's versions"]],
+  "functions secrets": [
+    ["functions secrets list", "List secret names"],
+    ["functions secrets set KEY=VALUE… [--env-file <file>]", "Set secrets"],
+    ["functions secrets unset KEY…", "Remove secrets"],
+  ],
+  env: [
+    ["env list", "Your envs: usable or not, defaults, and the one this project uses"],
+    ["env show [name]", "An env's references (no values)"],
+    ["env write [--env <name>] [--file .env] [--yes]", "Merge the env's variables into a dotenv file"],
+  ],
+};
+
+/** The commands under `prefix` (one or more words), with or without deeper words. */
+function under(prefix: string[]): CommandEntry[] {
+  return COMMANDS.filter((c) => c.words.length > prefix.length && prefix.every((w, i) => c.words[i] === w));
+}
+
+/** True when some command starts with these words: `auth`, `auth players`… */
+export function isGroup(words: string[]): boolean {
+  return words.length > 0 && (under(words).length > 0 || Boolean(HAND_HELP[words.join(" ")]));
+}
+
+export function isArea(word: string | undefined): boolean {
+  return Boolean(word && isGroup([word]));
+}
+
+/** Help for a group: its direct commands, then its subgroups with their commands. */
+export function areaHelp(area: string | string[]): string {
+  const prefix = Array.isArray(area) ? area : [area];
+  const key = prefix.join(" ");
+  const title = GROUPS[key] ?? AREAS.find((a) => a.name === key)?.title ?? key;
+  const rows: [string, string][] = [];
+  const section = (words: string[]) => {
+    const k = words.join(" ");
+    for (const h of HAND_HELP[k] ?? []) rows.push([`  ${h[0]}`, h[1]]);
+    for (const e of under(words).filter((c) => c.words.length === words.length + 1)) {
+      const op = findOperation(e.op)!;
+      rows.push([`  ${usageLine(op, e).replace(/ \[flags\]$/, "")}`, op.summary ?? op.id]);
+    }
+  };
+  section(prefix);
+  const subgroups = [...new Set(under(prefix).filter((c) => c.words.length > prefix.length + 1).map((c) => c.words.slice(0, prefix.length + 1).join(" ")))];
+  for (const k of Object.keys(HAND_HELP)) {
+    const words = k.split(" ");
+    if (words.length === prefix.length + 1 && prefix.every((w, i) => words[i] === w) && !subgroups.includes(k)) subgroups.push(k);
+  }
+  const blocks: string[] = [];
+  const width = (r: [string, string][]) => Math.max(0, ...r.map((x) => x[0].length));
+  const format = (r: [string, string][]) => r.map(([a, b]) => `${a.padEnd(width(r))}  ${b}`);
+  blocks.push(`exwave ${key}: ${title}`, "", ...format(rows));
+  for (const g of subgroups) {
+    const before = rows.length;
+    const words = g.split(" ");
+    section(words);
+    // Deeper groups (auth groups members, game-servers fleets rollouts) inline.
+    for (const deeper of [...new Set(under(words).filter((c) => c.words.length > words.length + 1).map((c) => c.words.slice(0, words.length + 1).join(" ")))]) {
+      section(deeper.split(" "));
+    }
+    const added = rows.splice(before);
+    blocks.push("", `${GROUPS[g] ?? g}:`, ...format(added));
+  }
+  const platformLess = ["platforms", "env", "org", "me"].includes(prefix[0]!);
+  blocks.push("", `Every command takes --help, --json and ${platformLess ? "--org" : "--platform"}.`);
+  return blocks.join("\n");
 }
 
 export function areasSummary(): string {
-  return AREAS.map((a) => {
-    const n = COMMANDS.filter((c) => c.words[0] === a.name).length;
-    return `  ${a.name.padEnd(15)} ${a.title} (${n})`;
-  }).join("\n");
+  return AREAS.map((a) => `  ${a.name.padEnd(15)} ${a.title}`).join("\n");
 }
 
 export const NOT_YET = NOT_YET_IN_THE_API.map((x) => `  - ${x}`).join("\n");

@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_AUTH_ORIGIN, DEFAULT_NEXUS_AUTH_URL, DEFAULT_NEXUS_URL } from "./constants.js";
+import { DEFAULT_API_URL, DEFAULT_AUTH_ORIGIN, DEFAULT_NEXUS_AUTH_URL, DEFAULT_NEXUS_URL } from "./constants.js";
 import { type CredentialStore, systemCredentialStore } from "./credentials.js";
 import type { Fetch } from "./http.js";
 import { consoleOutput, type Output } from "./output.js";
@@ -28,6 +28,9 @@ export interface Context {
   sleep(ms: number): Promise<void>;
   hostname: string;
   cliVersion: string;
+  /** The developer API, https://api.exwave.net. */
+  apiUrl: string;
+  /** Nexus's web app: the device approval page and links to it. */
   nexusUrl: string;
   nexusAuthUrl: string;
   authOrigin: string;
@@ -40,8 +43,9 @@ export function cliVersion(): string {
 
 const trim = (u: string) => u.replace(/\/+$/, "");
 
-export function urls(env: NodeJS.ProcessEnv): Pick<Context, "nexusUrl" | "nexusAuthUrl" | "authOrigin"> {
+export function urls(env: NodeJS.ProcessEnv): Pick<Context, "apiUrl" | "nexusUrl" | "nexusAuthUrl" | "authOrigin"> {
   return {
+    apiUrl: trim(env.EXWAVE_API_URL || DEFAULT_API_URL),
     nexusUrl: trim(env.EXWAVE_NEXUS_URL || DEFAULT_NEXUS_URL),
     nexusAuthUrl: trim(env.EXWAVE_NEXUS_AUTH_URL || DEFAULT_NEXUS_AUTH_URL),
     authOrigin: trim(env.EXWAVE_AUTH_URL || DEFAULT_AUTH_ORIGIN),

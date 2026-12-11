@@ -5,7 +5,7 @@ import { main } from "../src/cli.js";
 import { login, logout, whoami } from "../src/commands/account.js";
 import { fileCredentialStore, keychainCredentialStore, memoryCredentialStore } from "../src/credentials.js";
 import { pollDeviceToken } from "../src/device.js";
-import { fakeFetch, NEXUS, tempDir, testContext } from "./helpers.js";
+import { API, fakeFetch, NEXUS, tempDir, testContext } from "./helpers.js";
 
 const AUTH = "https://auth.test/nexus/auth";
 
@@ -24,21 +24,21 @@ function deviceServer(tokenAnswers: { status: number; body: unknown }[]) {
       const a = tokenAnswers.shift()!;
       return Response.json(a.body, { status: a.status });
     }
-    if (c.url === `${NEXUS}/api/cli/v1/login` && c.method === "POST") {
+    if (c.url === `${API}/v1/cli/login` && c.method === "POST") {
       return Response.json({
         user: { id: "u1", email: "dev@example.com", name: "Dev" },
         organizations: [
-          { id: "org-1", slug: "exwave", name: "Exwave", role: "owner", keyId: "k1", key: "exn_one", expiresAt: "2999-03-07T09:00:00Z" },
-          { id: "org-2", slug: "other", name: "Other", role: "member", keyId: "k2", key: "exn_two", expiresAt: "2999-03-07T09:00:00Z" },
+          { id: "org-1", slug: "exwave", name: "Exwave", role: "owner", key_id: "k1", key: "exn_one", expires_at: "2999-03-07T09:00:00Z" },
+          { id: "org-2", slug: "other", name: "Other", role: "member", key_id: "k2", key: "exn_two", expires_at: "2999-03-07T09:00:00Z" },
         ],
       });
     }
-    if (c.url === `${NEXUS}/api/cli/v1/login` && c.method === "DELETE") {
+    if (c.url === `${API}/v1/cli/login` && c.method === "DELETE") {
       return c.headers.authorization === "Bearer exn_two"
-        ? Response.json({ error: "unauthorized" }, { status: 401 })
+        ? Response.json({ error: { code: "unauthorized", message: "Revoked", request_id: "r" } }, { status: 401 })
         : new Response(null, { status: 204 });
     }
-    if (c.url === `${NEXUS}/api/cli/v1/me`) {
+    if (c.url === `${API}/v1/me`) {
       const org = c.headers.authorization === "Bearer exn_one" ? { id: "org-1", slug: "exwave", name: "Exwave" } : { id: "org-2", slug: "other", name: "Other" };
       return Response.json({ kind: "user", user: { id: "u1", email: "dev@example.com" }, organization: org, role: org.slug === "exwave" ? "owner" : "member" });
     }
@@ -62,9 +62,9 @@ describe("exwave login", () => {
     const token = server.calls.filter((c) => c.url.endsWith("/device/token"))[0]!;
     expect(token.body).toEqual({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: "dev-code", client_id: "exwave-cli" });
     expect(server.calls.find((c) => c.url.endsWith("/device/code"))!.body).toEqual({ client_id: "exwave-cli" });
-    const exchange = server.calls.find((c) => c.url.endsWith("/api/cli/v1/login"))!;
+    const exchange = server.calls.find((c) => c.url.endsWith("/v1/cli/login"))!;
     expect(exchange.headers.authorization).toBe("Bearer session-token");
-    expect(exchange.body).toEqual({ hostname: "test-host", cliVersion: "0.2.0" });
+    expect(exchange.body).toEqual({ hostname: "test-host", cli_version: "0.2.0" });
     expect(store.value!.organizations.map((o) => o.key)).toEqual(["exn_one", "exn_two"]);
     expect(ctx.out.lines.join("\n")).toMatch(/exwave\s+owner\s+2999-03-07/);
   });

@@ -1,20 +1,24 @@
-import { CliError } from "./errors.js";
+import { CliError, EXIT, exitCodeForStatus } from "./errors.js";
 
 export type Fetch = typeof fetch;
 
-/** Reads Exwave's error bodies: `{error, message}` or `{error: {code, message}}`. */
+/** Reads Exwave's error bodies: `{error: {code, message, request_id}}`, or the older `{error, message}`. */
 export async function errorFromResponse(res: Response, what: string): Promise<CliError> {
   let code = `http_${res.status}`;
   let message = res.statusText;
+  let requestId = res.headers.get("x-request-id") ?? undefined;
+  let details: unknown;
   try {
     const body = (await res.json()) as { error?: unknown; message?: unknown };
     if (typeof body.error === "string") {
       code = body.error;
       if (typeof body.message === "string") message = body.message;
     } else if (body.error && typeof body.error === "object") {
-      const e = body.error as { code?: unknown; message?: unknown };
+      const e = body.error as { code?: unknown; message?: unknown; request_id?: unknown; details?: unknown };
       if (typeof e.code === "string") code = e.code;
       if (typeof e.message === "string") message = e.message;
+      if (typeof e.request_id === "string") requestId = e.request_id;
+      details = e.details;
     }
   } catch {
     // Not JSON: keep the status text.
@@ -28,13 +32,25 @@ export async function errorFromResponse(res: Response, what: string): Promise<Cl
         : retry
           ? ` Retry in ${retry} s.`
           : "";
-  return new CliError(`${what} failed (${res.status} ${code}): ${message}${hint}`);
+  const err = new CliError(`${what} failed (${res.status} ${code}): ${message}${hint}${requestId ? ` [request ${requestId}]` : ""}`, exitCodeForStatus(res.status));
+  err.apiError = { code, message, request_id: requestId, details, status: res.status };
+  return err;
 }
 
-export function authHeaders(apiKey: string, platform: string): Record<string, string> {
+/** A network failure, as a CliError with exit code 9. */
+export function unreachable(what: string, url: string, e: unknown): CliError {
+  let origin = url;
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    // keep the URL
+  }
+  return new CliError(`${what} failed: could not reach ${origin} (${(e as Error).message}).`, EXIT.unavailable);
+}
+
+export function authHeaders(apiKey: string): Record<string, string> {
   return {
     authorization: `Bearer ${apiKey}`,
-    "x-exwave-platform": platform,
     "user-agent": "exwave-cli",
   };
 }

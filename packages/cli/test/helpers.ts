@@ -3,12 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Context, Prompt } from "../src/context.js";
 import { memoryCredentialStore, type StoredLogin } from "../src/credentials.js";
-import type { EnvironmentSummary, PlatformSummary, ResolvedEnvironment } from "../src/nexus.js";
+import type { EnvironmentSummary, PlatformSummary } from "../src/nexus.js";
 import type { Output } from "../src/output.js";
 
 export const P1 = "11111111-1111-4111-8111-111111111111";
 export const P2 = "22222222-2222-4222-8222-222222222222";
 export const NEXUS = "https://nexus.test";
+/** The developer API (api.exwave.net in production). */
+export const API = "https://api.test";
 
 export function capture(): Output & { lines: string[]; errors: string[] } {
   const lines: string[] = [];
@@ -72,45 +74,76 @@ export function env(name: string, over: Partial<EnvironmentSummary> = {}): Envir
   };
 }
 
-/** A fake Nexus CLI API, routed by bearer key. Unknown keys answer 401. */
-export function fakeNexus(orgs: FakeOrg[]) {
-  return fakeFetch((c) => {
+/** An env as `/v1/environments` sends it (snake_case, owner `organization`). */
+export function envToApi(e: EnvironmentSummary): Record<string, unknown> {
+  return {
+    id: e.id,
+    name: e.name,
+    owner: e.owner === "org" ? "organization" : "user",
+    description: e.description ?? null,
+    is_org_default: e.isOrgDefault,
+    is_user_default: e.isUserDefault,
+    usable: e.usable,
+    ...(e.unusableReason !== undefined ? { unusable_reason: e.unusableReason } : {}),
+    references: e.references.map((r) => ({
+      variable_name: r.variableName,
+      kind: r.kind,
+      platform: r.platform,
+      target: r.target,
+      local_port: r.localPort ?? null,
+      postgresql_role: r.postgresqlRole ?? null,
+    })),
+  };
+}
+
+export const apiError = (status: number, code: string, message = code) =>
+  Response.json({ error: { code, message, request_id: "req_test" } }, { status });
+
+/**
+ * A fake of Nexus's part of the developer API (`/v1/me`, `/v1/platforms`,
+ * `/v1/environments`, `/v1/cli/login`), routed by bearer key. Unknown keys answer 401.
+ * `extra` answers any other route first (return undefined to fall through).
+ */
+export function fakeNexus(orgs: FakeOrg[], extra?: (c: Call, o: FakeOrg) => Response | undefined | Promise<Response | undefined>) {
+  return fakeFetch(async (c) => {
     const url = new URL(c.url);
-    if (url.origin !== NEXUS) throw new TypeError("fetch failed: connection refused");
+    if (url.origin !== API) throw new TypeError("fetch failed: connection refused");
     const key = c.headers.authorization?.replace(/^Bearer /, "");
     const o = orgs.find((x) => x.key === key);
-    if (!o) return Response.json({ error: "unauthorized", message: "Invalid key" }, { status: 401 });
-    const route = `${c.method} ${url.pathname.replace("/api/cli/v1", "")}`;
+    if (!o) return apiError(401, "unauthorized", "Invalid key");
+    const answered = await extra?.(c, o);
+    if (answered) return answered;
+    const route = `${c.method} ${url.pathname}`;
     switch (route) {
-      case "GET /me":
-        return Response.json({ kind: "user", user: { id: "u1", email: "dev@example.com" }, organization: o.org, role: o.role ?? "owner" });
-      case "GET /platforms":
-        return Response.json({ platforms: o.platforms ?? [] });
-      case "GET /environments":
-        return Response.json({ environments: o.envs ?? [] });
-      case "DELETE /login":
+      case "GET /v1/me":
+        return Response.json({ kind: "user", user: { id: "u1", email: "dev@example.com" }, organization: o.org, role: o.role ?? "owner", permissions: {} });
+      case "GET /v1/platforms":
+        return Response.json({ data: o.platforms ?? [], next_cursor: null });
+      case "GET /v1/environments":
+        return Response.json({ data: (o.envs ?? []).map(envToApi), next_cursor: null });
+      case "DELETE /v1/cli/login":
         return new Response(null, { status: 204 });
-      case "POST /environments/resolve": {
+      case "POST /v1/environments/resolve": {
         const body = c.body as { name?: string };
         const candidates = (o.envs ?? []).filter((e) => e.name === body.name);
         const e = candidates.find((x) => x.owner === "user") ?? candidates[0];
-        if (!e) return Response.json({ error: "environment_not_found", message: "No such env" }, { status: 404 });
-        const res: ResolvedEnvironment = {
-          environment: { id: e.id, name: e.name, owner: e.owner },
+        if (!e) return apiError(404, "environment_not_found", "No such env");
+        return Response.json({
+          environment: { id: e.id, name: e.name, owner: e.owner === "org" ? "organization" : "user" },
+          selected_by: "name",
           variables: e.references.map((r) => ({
             name: r.variableName,
             value: o.values?.[r.variableName] ?? `${e.name}:${r.variableName}`,
             kind: r.kind,
-            platformId: r.platform.id,
+            platform_id: r.platform.id,
             target: r.target,
-            localPort: r.localPort,
-            postgresqlRole: r.postgresqlRole,
+            local_port: r.localPort ?? null,
+            postgresql_role: r.postgresqlRole ?? null,
           })),
-        };
-        return Response.json(res);
+        });
       }
       default:
-        return Response.json({ error: "not_found" }, { status: 404 });
+        return apiError(404, "not_found", `No route ${route}`);
     }
   });
 }
@@ -157,6 +190,7 @@ export function testContext(over: Partial<Context> & { login?: StoredLogin | nul
     sleep: async () => {},
     hostname: "test-host",
     cliVersion: "0.2.0",
+    apiUrl: API,
     nexusUrl: NEXUS,
     nexusAuthUrl: "https://auth.test/nexus/auth",
     authOrigin: "https://auth.test",

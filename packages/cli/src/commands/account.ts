@@ -6,7 +6,7 @@ import { NexusApi } from "../nexus.js";
 import { table } from "../output.js";
 
 /**
- * `exwave login [--no-browser]`: Better Auth device flow, then POST /api/cli/v1/login,
+ * `exwave login [--no-browser]`: Better Auth device flow, then POST /v1/cli/login,
  * which creates one CLI key per organization. The keys go to the OS keychain.
  */
 export async function login(ctx: Context, opts: { browser?: boolean } = {}): Promise<void> {
@@ -19,7 +19,7 @@ export async function login(ctx: Context, opts: { browser?: boolean } = {}): Pro
   if (opts.browser !== false) ctx.openUrl(url);
   ctx.out.err("Waiting for the approval…");
   const sessionToken = await pollDeviceToken(ctx.fetch, ctx.nexusAuthUrl, code, ctx.sleep);
-  const res = await NexusApi.login(ctx.nexusUrl, sessionToken, { hostname: ctx.hostname, cliVersion: ctx.cliVersion }, ctx.fetch);
+  const res = await NexusApi.login(ctx.apiUrl, sessionToken, { hostname: ctx.hostname, cliVersion: ctx.cliVersion }, ctx.fetch);
   if (res.organizations.length === 0) {
     throw new CliError("You are not an owner, admin or member of any organization, so there is nothing to log in to.");
   }
@@ -41,7 +41,7 @@ export async function logout(ctx: Context): Promise<void> {
   await Promise.all(
     login.organizations.map(async (o) => {
       try {
-        await new NexusApi(ctx.nexusUrl, o.key, ctx.fetch).logout();
+        await new NexusApi(ctx.apiUrl, o.key, ctx.fetch).logout();
       } catch (e) {
         // 401: the key is already expired or revoked, which is the goal.
         if ((e as { status?: number }).status !== 401) failures.push(`${o.slug}: ${(e as Error).message}`);
@@ -61,6 +61,10 @@ export async function whoami(ctx: Context): Promise<void> {
     return;
   }
   const results = await forEachAccount(ctx, list, (a) => a.api.me());
+  if (ctx.out.json) {
+    ctx.out.out(JSON.stringify({ data: results.map((r) => r.value) }, null, 2));
+    return;
+  }
   const first = results[0]!.value;
   if (first.kind === "api_key") {
     ctx.out.out(`API key ${first.apiKey?.name ?? first.apiKey?.id ?? ""} (EXWAVE_API_KEY) of organization ${first.organization.slug} (${first.organization.name}).`);

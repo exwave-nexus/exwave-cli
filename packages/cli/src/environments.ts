@@ -1,5 +1,5 @@
 import type { Context } from "./context.js";
-import { CliError } from "./errors.js";
+import { CliError, EXIT } from "./errors.js";
 import { type EnvironmentSummary, describeUnusable, NexusApi, type Organization, type ResolvedEnvironment } from "./nexus.js";
 import { readProjectEnv } from "./project.js";
 
@@ -25,7 +25,7 @@ export interface ListedEnvironment extends EnvironmentSummary {
 export async function accounts(ctx: Context): Promise<Account[]> {
   const apiKey = ctx.env.EXWAVE_API_KEY;
   if (apiKey) {
-    const api = new NexusApi(ctx.nexusUrl, apiKey, ctx.fetch, "Check EXWAVE_API_KEY.");
+    const api = new NexusApi(ctx.apiUrl, apiKey, ctx.fetch, "Check EXWAVE_API_KEY.");
     let org: Promise<Organization> | undefined;
     return [
       {
@@ -46,7 +46,7 @@ export async function accounts(ctx: Context): Promise<Account[]> {
   }
   return live.map((o) => ({
     source: "login" as const,
-    api: new NexusApi(ctx.nexusUrl, o.key, ctx.fetch),
+    api: new NexusApi(ctx.apiUrl, o.key, ctx.fetch),
     key: o.key,
     role: o.role,
     organization: async () => ({ id: o.id, slug: o.slug, name: o.name }),
@@ -88,7 +88,7 @@ export async function choose<T>(ctx: Context, items: T[], label: (item: T) => st
   if (items.length === 0) throw new Error("choose() needs at least one item");
   if (items.length === 1) return items[0]!;
   if (!ctx.prompt) {
-    throw new CliError(`${question}: ${items.map(label).join(", ")}. ${hint}`);
+    throw new CliError(`${question}: ${items.map(label).join(", ")}. ${hint}`, EXIT.usage);
   }
   return items[await ctx.prompt.select(`${question}:`, items.map(label))]!;
 }

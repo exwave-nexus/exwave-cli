@@ -1,6 +1,7 @@
-import { authHeaders, errorFromResponse, type Fetch } from "./http.js";
+import { ApiClient } from "./client.js";
+import type { Fetch } from "./http.js";
 
-/** One line from Exwave Logs (`GET /v1/query`, `GET /v1/tail`). */
+/** One line from Exwave Logs (`logs/query`, `logs/tail`). */
 export interface LogLine {
   time: string;
   labels: Record<string, string>;
@@ -15,12 +16,14 @@ export interface LogFilter {
   requestId?: string;
 }
 
-function filterParams(f: LogFilter): URLSearchParams {
-  const p = new URLSearchParams({ source: "function", function: f.function });
-  for (const level of f.level ?? []) p.append("level", level);
-  if (f.contains) p.set("contains", f.contains);
-  if (f.requestId) p.set("metadata.request_id", f.requestId);
-  return p;
+function filterQuery(f: LogFilter): Record<string, string | string[] | undefined> {
+  return {
+    source: "function",
+    function: f.function,
+    level: f.level && f.level.length > 0 ? f.level : undefined,
+    contains: f.contains,
+    "metadata.request_id": f.requestId,
+  };
 }
 
 /** Parses `30s`, `15m`, `2h`, `1d` or an absolute time into Unix ms. */
@@ -36,13 +39,17 @@ export function parseSince(value: string, now = Date.now()): number {
   return t;
 }
 
+/** Exwave Logs' part of the developer API: `/v1/platforms/{platform}/logs/...`. */
 export class LogsApi {
+  private readonly client: ApiClient;
   constructor(
-    private readonly baseUrl: string,
-    private readonly apiKey: string,
+    baseUrl: string,
+    apiKey: string,
     private readonly platform: string,
-    private readonly fetchImpl: Fetch = fetch,
-  ) {}
+    fetchImpl: Fetch = fetch,
+  ) {
+    this.client = new ApiClient(baseUrl, apiKey, fetchImpl);
+  }
 
   /** Newest first, following cursors until `limit` lines. */
   async query(filter: LogFilter, opts: { start?: number; limit?: number } = {}): Promise<LogLine[]> {
@@ -50,14 +57,20 @@ export class LogsApi {
     const limit = opts.limit ?? 100;
     let cursor: string | null = null;
     do {
-      const p = filterParams(filter);
-      if (opts.start !== undefined) p.set("start", String(opts.start));
-      p.set("limit", String(Math.min(1000, limit - lines.length)));
-      if (cursor) p.set("cursor", cursor);
-      const res = await this.fetchImpl(`${this.baseUrl}/v1/query?${p}`, { headers: authHeaders(this.apiKey, this.platform) });
-      if (!res.ok) throw await errorFromResponse(res, "Reading logs");
-      const body = (await res.json()) as { lines: LogLine[]; next_cursor: string | null };
-      lines.push(...body.lines);
+      const body: { data: LogLine[]; next_cursor: string | null } = await this.client.json(
+        "logs_query",
+        {
+          path: { platform: this.platform },
+          query: {
+            ...filterQuery(filter),
+            start: opts.start !== undefined ? String(opts.start) : undefined,
+            limit: String(Math.min(1000, limit - lines.length)),
+            cursor: cursor ?? undefined,
+          },
+        },
+        "Reading logs",
+      );
+      lines.push(...body.data);
       cursor = body.next_cursor;
     } while (cursor && lines.length < limit);
     return lines;
@@ -69,18 +82,27 @@ export class LogsApi {
     handlers: { onLines: (lines: LogLine[]) => void; onDropped?: (n: number) => void },
     signal?: AbortSignal,
   ): Promise<void> {
-    const res = await this.fetchImpl(`${this.baseUrl}/v1/tail?${filterParams(filter)}`, {
-      headers: { ...authHeaders(this.apiKey, this.platform), accept: "text/event-stream" },
-      signal,
-    });
-    if (!res.ok) throw await errorFromResponse(res, "Following logs");
-    if (!res.body) return;
-    for await (const event of parseSse(res.body)) {
-      if (event.event === "lines") {
-        handlers.onLines((JSON.parse(event.data) as { lines: LogLine[] }).lines);
-      } else if (event.event === "dropped") {
-        handlers.onDropped?.((JSON.parse(event.data) as { dropped: number }).dropped);
-      }
+    const res = await this.client.call(
+      "logs_tail",
+      { path: { platform: this.platform }, query: filterQuery(filter), headers: { accept: "text/event-stream" }, signal },
+      "Following logs",
+    );
+    if (!res.stream) return;
+    await followLines(res.stream, handlers);
+  }
+}
+
+/** Reads a Logs tail stream: `lines` and `dropped` events. */
+export async function followLines(
+  stream: ReadableStream<Uint8Array>,
+  handlers: { onLines: (lines: LogLine[]) => void; onDropped?: (n: number) => void },
+): Promise<void> {
+  for await (const event of parseSse(stream)) {
+    if (event.event === "lines") {
+      const body = JSON.parse(event.data) as { lines?: LogLine[]; data?: LogLine[] };
+      handlers.onLines(body.lines ?? body.data ?? []);
+    } else if (event.event === "dropped") {
+      handlers.onDropped?.((JSON.parse(event.data) as { dropped: number }).dropped);
     }
   }
 }

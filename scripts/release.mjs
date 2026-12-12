@@ -33,11 +33,13 @@ async function published(name, version) {
 }
 
 async function waitUntilPublished(name, version) {
-  for (let i = 0; i < 30; i++) {
+  // npm can take several minutes to show a new version ("Your package is being processed").
+  console.log(`\nWaiting for ${name}@${version} to show on ${REGISTRY} (up to 10 min)…`);
+  for (let i = 0; i < 120; i++) {
     if (await published(name, version)) return;
-    await new Promise((r) => setTimeout(r, 2000));
+    await new Promise((r) => setTimeout(r, 5000));
   }
-  fail(`${name}@${version} is not visible on ${REGISTRY} after 60 s, so exwave was NOT published. Check where it went (npm view ${name} --registry=${REGISTRY}).`);
+  fail(`${name}@${version} is not visible on ${REGISTRY} after 10 min, so exwave was NOT published. Check where it went (npm view ${name} --registry=${REGISTRY}), then run pnpm release again: it skips what is already published.`);
 }
 
 const git = (...args) => execFileSync("git", args, { cwd: root }).toString().trim();

@@ -1,6 +1,8 @@
 import { parseArgs } from "node:util";
 import { login, logout, whoami } from "./commands/account.js";
 import { authServe } from "./commands/auth-serve.js";
+import { eosProvider } from "./commands/eos-provider.js";
+import { eosToken } from "./commands/eos-token.js";
 import { areaHelp, areasSummary, findCommand, isArea, isGroup, NOT_YET, runApi, runCommand } from "./commands/api.js";
 import { HAND_SUBCOMMANDS } from "./commands-table.js";
 import { deploy } from "./commands/deploy.js";
@@ -150,6 +152,10 @@ export async function main(
     }
     if (area && isArea(area)) {
       const words = [area, ...argv.slice(1)];
+      // Hand-written: Exwave Auth's player endpoint (not a developer API operation), and the
+      // EOS settings, whose set merges flags into the current setting.
+      if (area === "auth" && words[1] === "tokens" && words[2] === "eos") return await eosToken(ctx, words.slice(3));
+      if (area === "auth" && words[1] === "providers" && words[2] === "eos") return await eosProvider(ctx, words.slice(3));
       const positional = words.filter((w) => !w.startsWith("-"));
       const second = positional[1];
       const helpAsked = words.some(isHelp);

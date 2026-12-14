@@ -490,6 +490,11 @@ export function commandHelp(op: Operation, entry: CommandEntry): string {
 /** Hand-written commands shown in their area's help, next to the API ones. */
 const HAND_HELP: Record<string, [string, string][]> = {
   auth: [["auth serve [--port 4010] [--platform <slug|uuid>]", "Run the local auth mock for the env's platform"]],
+  "auth providers": [
+    ["auth providers eos get", "Epic Online Services sign-in settings"],
+    ["auth providers eos set [--enabled|--disabled] [flags]", "Change them: --product-id, --client-id…, --deployment-id…"],
+  ],
+  "auth tokens": [["auth tokens eos --id-token <jwt|->", "Exchange an EOS Connect ID token for a player access token, as a game does"]],
   functions: [
     ["functions new <name>", "Create functions/<name>/index.ts (and the project, if needed)"],
     ["functions serve [--port 9000] [--env-file .env.local] [--player <id>]", "Run every function locally on the same runtime as Exwave"],

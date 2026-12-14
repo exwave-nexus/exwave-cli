@@ -39,6 +39,7 @@ export const GROUPS: Record<string, string> = {
   "auth players": "Players",
   "auth groups": "Player groups",
   "auth groups members": "Player group members",
+  "auth providers": "External sign-in providers",
   "auth tokens": "Player access tokens",
   "functions deployments": "Function deployments",
   "functions secrets": "Function secrets",
@@ -82,7 +83,7 @@ export const COMMANDS: CommandEntry[] = [
   c("platforms deletion", "platforms.deletion.inspect"),
   c("platforms delete", "platforms.delete", { confirm: true }),
 
-  // exwave auth (`auth serve` is hand-written)
+  // exwave auth (`auth serve`, `auth tokens eos` and `auth providers eos` are hand-written)
   c("auth settings get", "getManagedAuth"),
   c("auth settings enable", "enableManagedAuth"),
   c("auth settings update", "updateManagedAuth"),
@@ -253,6 +254,10 @@ export const HAND_WRITTEN: Record<string, string> = {
   "functions.secrets.set": "exwave functions secrets set",
   "functions.secrets.delete": "exwave functions secrets unset",
   "cli.environments.list": "exwave env list",
+  // TODO(EXC-347): add after `pnpm spec:sync` against the exwave-api release with Auth 0.21.0
+  // (the table test fails until then, by design):
+  // getEosAuthProvider: "exwave auth providers eos get",
+  // updateEosAuthProvider: "exwave auth providers eos set",
 };
 
 /**

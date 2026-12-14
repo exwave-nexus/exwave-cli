@@ -32,7 +32,9 @@ export async function errorFromResponse(res: Response, what: string): Promise<Cl
         : retry
           ? ` Retry in ${retry} s.`
           : "";
-  const err = new CliError(`${what} failed (${res.status} ${code}): ${message}${hint}${requestId ? ` [request ${requestId}]` : ""}`, exitCodeForStatus(res.status));
+  // Some services send only a code ({"error":"invalid_request"}) and HTTP/2 has no status text.
+  const text = `${message ? `: ${message}` : "."}${hint}${requestId ? ` [request ${requestId}]` : ""}`;
+  const err = new CliError(`${what} failed (${res.status} ${code})${text}`, exitCodeForStatus(res.status));
   err.apiError = { code, message, request_id: requestId, details, status: res.status };
   return err;
 }

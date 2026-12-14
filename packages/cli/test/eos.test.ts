@@ -73,6 +73,12 @@ describe("exwave auth tokens eos", () => {
     });
   }
 
+  it("reads Auth's code-only error body", async () => {
+    const r = await exchange(["--platform", P1, "--id-token", "garbage"], () => Response.json({ error: "invalid_request" }, { status: 400 }));
+    expect(r.code).toBe(7);
+    expect(r.out.errors[0]).toMatch(/^Error: EOS token exchange failed \(400 invalid_request\)\.\n/);
+  });
+
   it("keeps the error code with --json", async () => {
     const r = await exchange(["--platform", P1, "--id-token", ID_TOKEN, "--json"], () => apiError(403, "player_locked"));
     expect(r.code).toBe(4);

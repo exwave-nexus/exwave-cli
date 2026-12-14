@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createMockAuth, startMockServer } from "@exwave-nexus/auth-mock";
 import { describe, expect, it } from "vitest";
-import { createHandler, devPlayer, Jwks, route } from "../runtime/main/lib.js";
+import { b64url, createHandler, devPlayer, Jwks, PAT_AUDIENCE, PAT_ISSUER, route } from "../runtime/main/lib.js";
 import { authServe, planAuthServe } from "../src/commands/auth-serve.js";
 import { planServe } from "../src/commands/serve.js";
 import { loadConfig } from "../src/config.js";
@@ -165,6 +165,36 @@ describe("local main worker", () => {
     clock += 5_000;
     expect((await jwks.verify(await tokenOf(second), P1)).ok).toBe(true);
     expect(fetches).toBe(2);
+  });
+
+  it("accepts an EOS player access token", async () => {
+    const { publicKey, privateKey } = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+    const jwk = await crypto.subtle.exportKey("jwk", publicKey);
+    const jwksFetch = (async () => Response.json({ keys: [{ ...jwk, kid: "eos-test" }] })) as typeof fetch;
+    const sign = async (claims: Record<string, unknown>) => {
+      const signed = `${b64url(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: "eos-test" }))}.${b64url(JSON.stringify(claims))}`;
+      const sig = Buffer.from(await crypto.subtle.sign({ name: "Ed25519" }, privateKey, new TextEncoder().encode(signed)));
+      return `${signed}.${sig.toString("base64url")}`;
+    };
+    const now = Math.floor(Date.now() / 1000);
+    const puid = "0002a1b2c3d4e5f60718293a4b5c6d7e";
+    const claims = (method: string) => ({
+      iss: PAT_ISSUER,
+      aud: PAT_AUDIENCE,
+      token_use: "player_access",
+      sub: `${method}:${P1}:${puid}`,
+      project_id: P1,
+      auth_method: method,
+      iat: now,
+      exp: now + 900,
+    });
+    const { handler, invoked } = await setup({ jwksFetch });
+    const res = await handler(new Request("http://localhost:9000/hello", { headers: { authorization: `Bearer ${await sign(claims("eos"))}` } }));
+    expect(res.status).toBe(200);
+    const player = JSON.parse(Buffer.from(invoked.at(-1)!.headers.get("x-exwave-player")!, "base64url").toString());
+    expect(player).toMatchObject({ id: `eos:${puid}`, method: "eos", platform_id: P1, anonymous: false });
+    const unknown = await handler(new Request("http://localhost:9000/hello", { headers: { authorization: `Bearer ${await sign(claims("steam"))}` } }));
+    expect(unknown.status).toBe(401);
   });
 
   it("answers 503 when the JWKS cannot be read, and keeps --player as an explicit fake", async () => {

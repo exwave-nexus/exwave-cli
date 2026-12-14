@@ -92,7 +92,7 @@ Commands are grouped by service, then by resource, then the action:
 | Service | Groups |
 | --- | --- |
 | `exwave platforms` | list, create, setup, services, deletion, delete |
-| `exwave auth` | `serve` (local mock), `settings`, `emails`, `branding` (`logo`), `players`, `groups` (`members`), `tokens` |
+| `exwave auth` | `serve` (local mock), `settings`, `emails`, `branding` (`logo`), `players`, `groups` (`members`), `providers` (`eos`), `tokens` (`eos`) |
 | `exwave postgres` | list, get, create, delete, url |
 | `exwave functions` | new, serve, deploy, list, get, update, overview, rollback, delete, logs, `deployments`, `secrets` |
 | `exwave logs` | query, tail, usage, `labels`, `settings`, `push` |
@@ -141,6 +141,37 @@ exwave api list                                 # every operation and its comman
 - The commands come from the API spec bundled in the CLI (`src/generated/operations.ts`,
   built by `pnpm spec:sync`) and the tree in `src/commands-table.ts`. A test fails when an
   operation has no command.
+
+### Epic Online Services sign-in
+
+Players of a game that uses EOS sign in to Exwave with their EOS Connect ID token. Set
+the platform up once (owners and admins; also in Nexus: platform → Auth → Sign-in
+methods → Epic Online Services):
+
+```sh
+exwave auth providers eos set --enabled --product-id <product_id> \
+  --client-id <client_id> --deployment-id <deployment_id> [--deployment-id <another>]
+exwave auth providers eos get
+```
+
+`set` changes only what its flags name; `--client-id` and `--deployment-id` replace the
+list and take one ID each (repeat them, 1 to 10). Turning EOS on needs a product ID, a
+client ID and a deployment ID; `--disabled` keeps the IDs. Changes apply within 60 s.
+
+To check the setup, exchange an ID token the way the game does (after `EOS_Connect_Login`,
+`EOS_Connect_CopyIdToken`):
+
+```sh
+exwave auth tokens eos --platform my-game --id-token <jwt>
+pbpaste | exwave auth tokens eos --platform my-game --id-token -   # keeps it out of shell history
+```
+
+It prints the 15-minute player access token, the player and the token's claims. It calls
+Exwave Auth directly (`$EXWAVE_AUTH_URL`, default `https://auth-prod.exwave.net`), not the
+developer API, and sends no API key. When the exchange is refused, the CLI prints Exwave's
+error code and what to do: `eos_not_enabled`, `invalid_token`, `id_token_expired`,
+`client_not_allowed` (shows the token's `aud`), `deployment_not_allowed` (shows `pfpid`
+and `pfdid`), `player_locked`, `rate_limited`, `eos_keys_unavailable`, `invalid_request`.
 
 ### Exit codes
 

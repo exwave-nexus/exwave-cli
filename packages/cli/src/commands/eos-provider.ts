@@ -3,7 +3,7 @@ import { ApiClient } from "../client.js";
 import { loadConfig } from "../config.js";
 import type { Context } from "../context.js";
 import { CliError, EXIT, UsageError } from "../errors.js";
-import { findOperation, type Operation } from "../operations.js";
+import { operation } from "../operations.js";
 import { printJson } from "../output.js";
 import { bindRemote } from "../remote.js";
 import { objectLines } from "../render.js";
@@ -15,38 +15,7 @@ import { objectLines } from "../render.js";
  * Hand-written rather than a table entry because PUT replaces the whole setting: `set`
  * reads the current one and changes only what its flags name, and takes --client-id and
  * --deployment-id once per ID.
- *
- * TODO(EXC-347): the bundled spec predates Auth 0.21.0. Until `pnpm spec:sync` brings
- * getEosAuthProvider and updateEosAuthProvider in, the operations below are used. After
- * the sync, add both to HAND_WRITTEN in commands-table.ts (the table test asks for it).
  */
-
-const PATH = "/v1/platforms/{platform}/auth-providers/eos";
-const FALLBACK: Record<"get" | "update", Operation> = {
-  get: {
-    id: "getEosAuthProvider",
-    method: "GET",
-    path: PATH,
-    summary: "Get Epic Online Services sign-in settings",
-    pathParams: [{ name: "platform" }],
-    query: [],
-    headers: [],
-    responseTypes: ["application/json"],
-  },
-  update: {
-    id: "updateEosAuthProvider",
-    method: "PUT",
-    path: PATH,
-    summary: "Replace Epic Online Services sign-in settings",
-    pathParams: [{ name: "platform" }],
-    query: [],
-    headers: [],
-    body: { required: true, contentTypes: ["application/json"] },
-    responseTypes: ["application/json"],
-  },
-};
-
-const op = (which: "get" | "update"): Operation => findOperation(FALLBACK[which].id) ?? FALLBACK[which];
 
 export interface EosSettings {
   enabled: boolean;
@@ -132,7 +101,7 @@ export async function eosProvider(ctx: Context, argv: string[]): Promise<number>
   const path = { platform: config.platform! };
   const json = Boolean(v.json || ctx.out.json);
 
-  const current = await client.json<Partial<EosSettings>>(op("get"), { path });
+  const current = await client.json<Partial<EosSettings>>(operation("getEosAuthProvider"), { path });
   if (sub === "get") {
     print(ctx, current, json);
     return EXIT.ok;
@@ -144,7 +113,7 @@ export async function eosProvider(ctx: Context, argv: string[]): Promise<number>
     clientIds: v["client-id"],
     deploymentIds: v["deployment-id"],
   });
-  const saved = await client.json<unknown>(op("update"), { path, body });
+  const saved = await client.json<unknown>(operation("updateEosAuthProvider"), { path, body });
   print(ctx, saved ?? body, json);
   if (!json) ctx.out.err("Saved. Sign-ins use the new settings within 60 s.");
   return EXIT.ok;

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the exwave command line on macOS and Linux:
 #
-#   curl -fsSL https://github.com/exwave-nexus/exwave-cli/releases/latest/download/install.sh | sh
+#   curl -fsSL https://exwave.net/install.sh | sh
 #
 # It downloads the binary for this OS and CPU from the GitHub release, checks it against the
 # release's SHA256SUMS, and puts it in ~/.exwave/bin (adding that folder to your PATH).
@@ -39,7 +39,7 @@ sha256() {
 case "$(uname -s)" in
   Linux) os=linux ;;
   Darwin) os=darwin ;;
-  MINGW* | MSYS* | CYGWIN*) fail "on Windows, run in PowerShell: irm https://github.com/$REPO/releases/latest/download/install.ps1 | iex" ;;
+  MINGW* | MSYS* | CYGWIN*) fail "on Windows, run in PowerShell: irm https://exwave.net/install.ps1 | iex" ;;
   *) fail "no exwave binary for $(uname -s). Install it with npm instead: npm install -g exwave" ;;
 esac
 

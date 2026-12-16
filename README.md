@@ -17,13 +17,13 @@ calling player already verified).
 macOS and Linux:
 
 ```sh
-curl -fsSL https://github.com/exwave-nexus/exwave-cli/releases/latest/download/install.sh | sh
+curl -fsSL https://exwave.net/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://github.com/exwave-nexus/exwave-cli/releases/latest/download/install.ps1 | iex
+irm https://exwave.net/install.ps1 | iex
 ```
 
 The script picks the binary for your OS and CPU (x64 or arm64) from the latest

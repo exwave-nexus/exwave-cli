@@ -1,6 +1,6 @@
 # Installs the exwave command line on Windows, from PowerShell:
 #
-#   irm https://github.com/exwave-nexus/exwave-cli/releases/latest/download/install.ps1 | iex
+#   irm https://exwave.net/install.ps1 | iex
 #
 # It downloads the binary for this CPU from the GitHub release, checks it against the
 # release's SHA256SUMS, puts it in %USERPROFILE%\.exwave\bin and adds that folder to your

@@ -7,6 +7,7 @@ import type { Context } from "../context.js";
 import { edgeRuntimeCommand, type Runner, run } from "../edge-runtime.js";
 import { choose, resolveEnvironment } from "../environments.js";
 import { CliError } from "../errors.js";
+import { extractEmbedded, standalone } from "../standalone.js";
 import { checkAuthMock } from "../local-check.js";
 import type { Output } from "../output.js";
 import { envPlatforms, findPlatform, optionalEnvironment } from "../remote.js";
@@ -26,6 +27,8 @@ export interface ServeOptions {
 
 /** The local main worker's folder. edge-runtime loads `index.ts` from the --main-service folder. */
 export function runtimeDir(): string {
+  const embedded = standalone();
+  if (embedded) return join(extractEmbedded(embedded, "runtime"), "main");
   const here = dirname(fileURLToPath(import.meta.url));
   for (const candidate of [join(here, "..", "..", "runtime", "main"), join(here, "..", "runtime", "main")]) {
     if (existsSync(join(candidate, "index.ts"))) return candidate;

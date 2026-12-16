@@ -7,3 +7,5 @@ dist/
 coverage/
 packages/cli/templates/
 *.tgz
+dist-bin/
+packages/cli/.standalone/

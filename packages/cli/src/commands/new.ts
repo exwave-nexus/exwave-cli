@@ -3,11 +3,14 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Config, PROJECT_FILE } from "../config.js";
 import { CliError } from "../errors.js";
+import { extractEmbedded, standalone } from "../standalone.js";
 import type { Output } from "../output.js";
 import { assertFunctionName } from "../validate.js";
 
 /** The starter template: `templates/` in the repo, copied into the package at build. */
 export function templatesDir(): string {
+  const embedded = standalone();
+  if (embedded) return extractEmbedded(embedded, "templates");
   const here = dirname(fileURLToPath(import.meta.url));
   for (const candidate of [join(here, "..", "..", "templates"), join(here, "..", "..", "..", "..", "templates")]) {
     if (existsSync(join(candidate, "starter"))) return candidate;

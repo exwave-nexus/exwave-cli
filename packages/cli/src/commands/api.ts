@@ -494,6 +494,8 @@ export function commandHelp(op: Operation, entry: CommandEntry): string {
       lines.push("", `Body (JSON${op.body.required ? ", required" : ""}): field flags, --data '<json>' | --data @file.json | --data -, and --set a.b=value`);
       for (const [name, f] of Object.entries(props)) {
         lines.push(flag({ name, type: f.type, required: required.has(name), enum: f.enum, description: f.description }));
+        const note = FLAG_NOTES[`${op.id} ${name}`];
+        if (note) lines.push(`      ${note}`);
       }
     } else {
       lines.push("", `Body: --file <path> (${op.body.contentTypes.join(", ")})`);
@@ -510,6 +512,11 @@ export function commandHelp(op: Operation, entry: CommandEntry): string {
   );
   return lines.join("\n");
 }
+
+/** Lines added under a body field's flag in --help, past the spec's one-line description. */
+const FLAG_NOTES: Record<string, string> = {
+  "platforms.postgresql.create mongodb": "Same roles and passwords as SQL. Change streams are not supported.",
+};
 
 /** Hand-written commands shown in their area's help, next to the API ones. */
 const HAND_HELP: Record<string, [string, string][]> = {

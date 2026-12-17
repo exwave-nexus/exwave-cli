@@ -161,6 +161,9 @@ describe("exwave postgres mongodb on|off", () => {
     r = await run(["postgres", "mongodb", "--help"]);
     expect(r.code).toBe(0);
     expect(r.out.lines.join("\n")).toMatch(/mongo\.eu\.exwave\.net:27017/);
+    expect(r.out.lines.join("\n")).toMatch(/Change streams are not supported\./);
+    r = await run(["postgres", "create", "--help"]);
+    expect(r.out.lines.join("\n")).toMatch(/--mongodb\n.*\n\s+Same roles and passwords as SQL\. Change streams are not supported\./);
     r = await run(["postgres", "--help"]);
     expect(r.out.lines.join("\n")).toMatch(/postgres mongodb on <database_id>/);
     expect(r.out.lines.join("\n")).toMatch(/postgres collections <database_id>/);

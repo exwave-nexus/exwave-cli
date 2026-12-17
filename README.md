@@ -180,7 +180,8 @@ exwave postgres mongodb off <database_id>             # only once no collections
 
 With MongoDB compatible on, the database also answers MongoDB drivers at
 `<database>.mongo.eu.exwave.net:27017` (TLS, SCRAM-SHA-256), with the same roles and
-passwords as SQL. It works on every plan. Turning it on or off restarts the database
+passwords as SQL (owner and app read and write, read_only reads). Change streams are
+not supported. It works on every plan. Turning it on or off restarts the database
 once, which takes a few seconds, so `mongodb on|off` asks first (`--yes` to skip the
 question; without a terminal, `--yes` is needed). Off is refused while collections
 exist: the CLI says how many and exits with code 6.

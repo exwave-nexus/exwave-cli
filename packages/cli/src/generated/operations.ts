@@ -3858,7 +3858,7 @@ export const OPERATIONS: Operation[] = [
      },
      "mongodb": {
       "type": "boolean",
-      "description": "Turns on MongoDB compatibility: the database also answers MongoDB drivers at <database>.mongo.eu.exwave.net:27017 with the same credentials."
+      "description": "Turns on MongoDB compatibility: the database also answers MongoDB drivers at <database>.mongo.eu.exwave.net:27017 with the same credentials. Same roles and pas…"
      }
     },
     "required": []
@@ -3936,7 +3936,7 @@ export const OPERATIONS: Operation[] = [
     "props": {
      "mongodb": {
       "type": "boolean",
-      "description": "Turns MongoDB compatibility on or off. When on, the database also answers MongoDB drivers at <database>.mongo.eu.exwave.net:27017 with the same credentials. Of…"
+      "description": "Turns MongoDB compatibility on or off. When on, the database also answers MongoDB drivers at <database>.mongo.eu.exwave.net:27017 with the same credentials. Sa…"
      }
     },
     "required": []

@@ -96,6 +96,7 @@ export const MONGODB_HELP = `Usage: exwave postgres mongodb on|off <database_id>
 
 MongoDB compatible: the database also answers MongoDB drivers at
 <database>.mongo.eu.exwave.net:27017, with the same roles and passwords.
+Change streams are not supported.
 
   on     Turns it on. ${RESTART}
   off    Turns it off, also with a restart. The database must have no collections

@@ -29,7 +29,9 @@ export async function errorFromResponse(res: Response, what: string): Promise<Cl
       ? " Check the API key's permissions in Nexus."
       : code === "platform_forbidden"
         ? " The API key's organization does not own this platform."
-        : retry
+        : code === "mongodb_not_enabled"
+          ? " Turn it on with: exwave postgres mongodb on <database_id>"
+          : retry
           ? ` Retry in ${retry} s.`
           : "";
   // Some services send only a code ({"error":"invalid_request"}) and HTTP/2 has no status text.

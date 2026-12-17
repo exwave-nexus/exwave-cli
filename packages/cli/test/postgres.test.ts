@@ -67,6 +67,18 @@ describe("exwave postgres create", () => {
   });
 });
 
+describe("exwave postgres create --mongodb when MongoDB compatible is unavailable", () => {
+  it("says to try later, as mongodb on does (exit code 6)", async () => {
+    const extra = (c: Call) => (c.method === "POST" && c.url === BASE ? errorWith(409, "mongodb_unavailable", "Not now.") : undefined);
+    let r = await run(["postgres", "create", "--platform", P1, "--mongodb"], { extra });
+    expect(r.code).toBe(6);
+    expect(r.out.errors.at(-1)).toBe("Error: MongoDB compatible cannot be turned on right now. Try again later. [request req_test]");
+    r = await run(["postgres", "create", "--platform", P1, "--mongodb", "--json"], { extra });
+    expect(r.code).toBe(6);
+    expect(JSON.parse(r.out.errors.at(-1)!).error).toMatchObject({ code: "mongodb_unavailable", status: 409, exit_code: 6 });
+  });
+});
+
 describe("exwave postgres list", () => {
   it("shows a MONGODB column, and the API's answer as is with --json", async () => {
     const answer = {

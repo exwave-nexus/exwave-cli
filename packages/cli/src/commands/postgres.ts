@@ -174,8 +174,6 @@ export async function postgresMongodb(ctx: Context, argv: string[]): Promise<num
       const count = (e.apiError.details as { collection_count?: unknown } | undefined)?.collection_count;
       const n = typeof count === "number" ? `${count} MongoDB collection${count === 1 ? "" : "s"}` : "MongoDB collections";
       e.message = `Database ${id} still has ${n}. Delete ${typeof count === "number" && count === 1 ? "it" : "them"} first (exwave postgres collections ${id} lists them), then run this again.`;
-    } else if (e instanceof CliError && e.apiError?.code === "mongodb_unavailable") {
-      e.message = `MongoDB compatible cannot be turned on right now. Try again later.${e.apiError.request_id ? ` [request ${e.apiError.request_id}]` : ""}`;
     }
     throw e;
   }

@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Output } from "./output.js";
+import { standalone } from "./standalone.js";
 
 /** One CLI key: created by `exwave login`, one per organization (plan section 5). */
 export interface StoredOrganization {
@@ -92,7 +93,9 @@ type EntryClass = new (service: string, account: string) => KeyringEntry;
 
 async function loadKeyring(): Promise<EntryClass | null> {
   try {
-    const mod = (await import("@napi-rs/keyring")) as unknown as { Entry: EntryClass };
+    const embedded = standalone();
+    // The standalone binary embeds the native module of its own platform only.
+    const mod = (embedded ? embedded.keyring() : await import("@napi-rs/keyring")) as unknown as { Entry: EntryClass };
     return mod.Entry;
   } catch {
     return null;

@@ -8,6 +8,7 @@ import { DEFAULT_API_URL, DEFAULT_AUTH_ORIGIN, DEFAULT_NEXUS_AUTH_URL, DEFAULT_N
 import { type CredentialStore, systemCredentialStore } from "./credentials.js";
 import type { Fetch } from "./http.js";
 import { consoleOutput, type Output } from "./output.js";
+import { standalone } from "./standalone.js";
 
 /** Questions the CLI can ask. Absent when stdin or stderr is not a terminal (CI). */
 export interface Prompt {
@@ -37,6 +38,8 @@ export interface Context {
 }
 
 export function cliVersion(): string {
+  const embedded = standalone();
+  if (embedded) return embedded.version;
   const here = dirname(fileURLToPath(import.meta.url));
   return (JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8")) as { version: string }).version;
 }

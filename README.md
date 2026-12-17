@@ -12,6 +12,31 @@ calling player already verified).
 | `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs`, and one command per developer API operation, grouped by service (`exwave platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`, and `exwave api`) |
 | `templates/starter` | bundled in the CLI | What `exwave functions new` creates in an empty folder |
 
+## Install
+
+macOS and Linux:
+
+```sh
+curl -fsSL https://exwave.net/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://exwave.net/install.ps1 | iex
+```
+
+The script picks the binary for your OS and CPU (x64 or arm64) from the latest
+[release](https://github.com/exwave-nexus/exwave-cli/releases), checks it against the
+release's `SHA256SUMS`, installs it to `~/.exwave/bin` and adds that folder to your PATH.
+Run it again to update. `EXWAVE_VERSION=0.5.0` installs a given release,
+`EXWAVE_INSTALL=<dir>` another folder, and `EXWAVE_NO_MODIFY_PATH=1` leaves your PATH alone.
+No Node.js needed. With Node.js, `npm install -g exwave` or `npx exwave` work too.
+
+The binaries are not signed yet. Downloaded through the scripts that does not matter; a
+binary downloaded with a browser may be blocked by macOS (`xattr -d com.apple.quarantine
+<file>`) or flagged by Windows SmartScreen. The Linux binaries need glibc: on Alpine, use npm.
+
 ## A function
 
 ```ts
@@ -263,3 +288,18 @@ publishes to registry.npmjs.org in order: `@exwave-nexus/functions` (if its vers
 new), `@exwave-nexus/cli`, and `exwave` only once that cli version is visible on npm.
 It forces the public registry for the `@exwave-nexus` scope too, because a scope
 registry in `~/.npmrc` (e.g. GitHub Packages) wins over a plain `--registry`.
+
+Pushing the `vX.Y.Z` tag (the last step of `pnpm release`) runs
+`.github/workflows/release.yml`, which builds the standalone binaries and publishes them,
+with `SHA256SUMS` and `install/install.sh` / `install/install.ps1`, as that tag's GitHub
+release. To build the binaries locally (Bun cross-compiles every target from any OS):
+
+```sh
+bun run build:binaries                                  # all six, plus SHA256SUMS, in dist-bin/
+bun scripts/build-binaries.mjs --target darwin-arm64    # just one
+```
+
+A binary embeds the starter template and the local Functions runtime, written to a
+per-version cache folder on first use (`~/.cache/exwave`, `~/Library/Caches/exwave` or
+`%LOCALAPPDATA%\exwave\cache`), and the `@napi-rs/keyring` native module of its own
+platform, downloaded from npm and checked against `pnpm-lock.yaml`.

@@ -47,7 +47,13 @@ exwave functions new reward  # server-side code in functions/reward/index.ts
 exwave deploy                # deploy what exwave.toml declares
 exwave logs --level error    # follow the game's logs (--since 1h for past lines)
 exwave db open               # the database's tables in Nexus (url, connect: psql)
+exwave mcp setup             # connect Claude Code, Cursor and other agents to Exwave
 ```
+
+`exwave mcp setup` finds the AI agents on this machine and adds the Exwave MCP server
+(`https://mcp.exwave.net`) to the ones you pick, for every project or this one. It writes
+only the URL, never a key: each agent signs in the first time. `status`, `remove` and `url`
+do the rest; `AGENTS.md` and `CLAUDE.md` are never touched. `exwave init` offers it at the end.
 
 `exwave.toml` sits at the game's root and is committed; it never holds keys:
 

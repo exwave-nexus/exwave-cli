@@ -7,6 +7,7 @@ import { HAND_SUBCOMMANDS } from "./commands-table.js";
 import { deploy } from "./commands/deploy.js";
 import { envList, envShow, envWrite, runWithEnv, use } from "./commands/env.js";
 import { logs } from "./commands/logs.js";
+import { mcpCommand, offerMcpSetup } from "./mcp/index.js";
 import { deployments, list, remove, rollback, secretsList, secretsSet, secretsUnset } from "./commands/manage.js";
 import { newFunction } from "./commands/new.js";
 import { serve } from "./commands/serve.js";
@@ -14,14 +15,17 @@ import { type AfterInit, init } from "./commands/init.js";
 import { status } from "./commands/status.js";
 import { DB_HELP, db, deployTask, gameLogs } from "./commands/tasks.js";
 
-/** Run at the end of exwave init. */
-const afterInit: AfterInit | undefined = undefined;
 import { loadConfig } from "./config.js";
 import { cliVersion, type Context, systemContext } from "./context.js";
 import { CliError, EXIT, UsageError } from "./errors.js";
 import { consoleOutput, type Output } from "./output.js";
 import { ui } from "./ui/print.js";
 import { bindRemote } from "./remote.js";
+
+/** At the end of exwave init: offer to connect the AI agents on this machine (default no). */
+const afterInit: AfterInit = async (ctx) => {
+  await offerMcpSetup(ctx);
+};
 
 export const HELP = `exwave: the Exwave command line
 
@@ -36,6 +40,8 @@ Start here:
   logs [--since 1h] [--level error] [--player <id>] [--server <name>] [--fleet <name>]
                                 Follow the game's logs (--since or --no-follow: past lines)
   db open | url | connect       The game's database: tables in Nexus, connection URL, psql
+  mcp setup | status | remove | url
+                                Connect your AI agents (Claude, Cursor…) to Exwave
 
 Account and project:
   logout                        Revoke this machine's keys and forget them
@@ -248,6 +254,7 @@ export async function main(
       if (isArea(rest[0])) return await runArea(ctx, rest);
       return await runApi(ctx, rest);
     }
+    if (first === "mcp") return await mcpCommand(ctx, argv.slice(1));
     if (first === "help") {
       const words = argv.slice(1).map((w) => (w === "fn" ? "functions" : w));
       if (words[0] === "api") {

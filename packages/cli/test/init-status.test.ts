@@ -1,3 +1,4 @@
+import { main } from "../src/cli.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -41,6 +42,13 @@ describe("exwave init", () => {
     const p = parseProjectFile(readFileSync(join(ctx.cwd, "exwave.toml"), "utf8"));
     expect(p).toEqual({ game: "hollow-reach", engine: "unity" });
     expect(ctx.out.errors.join("\n")).toMatch(/Linked this folder to Hollow Reach \(hollow-reach\) in studio/);
+  });
+
+  it("offers to connect AI agents at the end, through exwave init (no by default)", async () => {
+    const prompt = scriptedPrompt([0, 0]);
+    const { ctx } = setup({ prompt });
+    expect(await main(["init"], ctx.cwd, ctx.env, ctx.out, ctx)).toBe(0);
+    expect(prompt.asked.at(-1)).toBe("Connect your AI agents to Exwave?");
   });
 
   it("creates a new game when asked", async () => {

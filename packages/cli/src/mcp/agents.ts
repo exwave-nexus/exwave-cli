@@ -30,7 +30,7 @@ import {
  */
 
 export const SERVER_NAME = "exwave";
-export const DEFAULT_MCP_URL = "https://mcp.exwave.net";
+export const DEFAULT_MCP_URL = "https://mcp.exwave.net/mcp";
 
 export type Scope = "global" | "project";
 

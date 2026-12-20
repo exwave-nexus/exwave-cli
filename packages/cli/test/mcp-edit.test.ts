@@ -8,7 +8,7 @@ import {
   setTomlEntry,
 } from "../src/mcp/edit.js";
 
-const URL = "https://mcp.exwave.net";
+const URL = "https://mcp.exwave.net/mcp";
 
 describe("JSON config edits", () => {
   it("creates the file's object when there is no file", () => {
@@ -36,7 +36,7 @@ describe("JSON config edits", () => {
   });
 
   it("reports no change when the entry is already there, and keeps its extra keys on update", () => {
-    const same = '{ "mcpServers": { "exwave": { "url": "https://mcp.exwave.net" } } }';
+    const same = '{ "mcpServers": { "exwave": { "url": "https://mcp.exwave.net/mcp" } } }';
     expect(setJsonEntry(same, "mcpServers", "exwave", { url: URL })).toEqual({ ok: true, text: same, changed: false });
     const other = '{ "mcpServers": { "exwave": { "url": "https://old", "headers": { "x": "1" } } } }';
     const r = setJsonEntry(other, "mcpServers", "exwave", { url: URL });

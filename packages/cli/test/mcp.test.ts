@@ -8,7 +8,7 @@ import { mcpCommand, offerMcpSetup } from "../src/mcp/index.js";
 import type { Ask } from "../src/mcp/terminal.js";
 import { capture, tempDir } from "./helpers.js";
 
-const URL = "https://mcp.exwave.net";
+const URL = "https://mcp.exwave.net/mcp";
 
 interface Machine {
   sys: System;
@@ -130,7 +130,7 @@ describe("exwave mcp setup", () => {
     const g = context(m);
     const code = await mcpCommand(g.ctx, ["setup", "--agent", "claude-code", "--global"], { sys: m.sys });
     expect(code).toBe(1);
-    expect(g.out.lines.join("\n")).toContain("claude mcp add --transport http --scope user exwave https://mcp.exwave.net");
+    expect(g.out.lines.join("\n")).toContain("claude mcp add --transport http --scope user exwave https://mcp.exwave.net/mcp");
   });
 
   it("leaves a file it can't parse alone and says what to add", async () => {
@@ -143,7 +143,7 @@ describe("exwave mcp setup", () => {
     expect(code).toBe(1);
     expect(readFileSync(join(m.home, ".cursor", "mcp.json"), "utf8")).toBe(broken);
     expect(out.lines[2]).toBe("  x Cursor: left ~/.cursor/mcp.json as it is: it is not valid JSON. Add this by hand:");
-    expect(out.lines[3]).toBe('      "mcpServers": { "exwave": {"url":"https://mcp.exwave.net"} }');
+    expect(out.lines[3]).toBe('      "mcpServers": { "exwave": {"url":"https://mcp.exwave.net/mcp"} }');
   });
 
   it("prints the steps for Claude Desktop and claude.ai", async () => {

@@ -20,7 +20,7 @@ export function templatesDir(): string {
 
 /**
  * `exwave functions new <name>`: creates functions/<name>/index.ts. In a folder
- * without exwave.json it first sets up the project from the starter template.
+ * without exwave.toml it first sets up the project from the starter template.
  */
 export function newFunction(config: Config, name: string, out: Output, opts: { platform?: string } = {}): void {
   assertFunctionName(name);
@@ -41,9 +41,10 @@ export function newFunction(config: Config, name: string, out: Output, opts: { p
         unlinkSync(ignore);
       } else renameSync(ignore, join(config.root, ".gitignore"));
     }
-    const project = JSON.parse(readFileSync(projectFile, "utf8")) as Record<string, unknown>;
-    if (opts.platform) project.platform = opts.platform;
-    writeFileSync(projectFile, `${JSON.stringify(project, null, 2)}\n`);
+    if (opts.platform) {
+      const text = readFileSync(projectFile, "utf8");
+      writeFileSync(projectFile, text.replace(/^\[functions\]/m, `game = ${JSON.stringify(opts.platform)}\n\n[functions]`));
+    }
     out.out(`Created ${PROJECT_FILE}, deno.json, .env.example and .gitignore.`);
   }
   const dir = join(config.functionsDir, name);

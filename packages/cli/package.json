@@ -1,6 +1,6 @@
 {
   "name": "@exwave-nexus/cli",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "The exwave command line: everything in Nexus through the Exwave developer API, plus environments and Exwave Functions.",
   "license": "MIT",
   "repository": {
@@ -30,7 +30,10 @@
     "access": "public"
   },
   "dependencies": {
+    "@clack/core": "^1.6.0",
     "@exwave-nexus/auth-mock": "^0.4.0",
-    "@napi-rs/keyring": "^2.1.2"
+    "@napi-rs/keyring": "^2.1.2",
+    "jsonc-parser": "^3.3.1",
+    "smol-toml": "^1.9.1"
   }
 }

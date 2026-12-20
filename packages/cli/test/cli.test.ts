@@ -7,11 +7,12 @@ import { digestOf } from "../src/commands/bundle.js";
 import { deploy } from "../src/commands/deploy.js";
 import { logs } from "../src/commands/logs.js";
 import { rollback, secretsSet } from "../src/commands/manage.js";
-import { loadConfig } from "../src/config.js";
+import { loadConfig, parseProjectFile } from "../src/config.js";
 import { memoryCredentialStore } from "../src/credentials.js";
 import type { Output } from "../src/output.js";
 import { parseSse } from "../src/logs.js";
 import { parseDotenv } from "../src/validate.js";
+import { projectToml } from "./helpers.js";
 
 const PLATFORM = "11111111-1111-1111-1111-111111111111";
 
@@ -43,9 +44,9 @@ function fakeFetch(respond: (call: Call) => Response): { fetch: typeof fetch; ca
   return { fetch: f, calls };
 }
 
-function project(extra: Record<string, unknown> = {}): string {
+function project(): string {
   const dir = mkdtempSync(join(tmpdir(), "exwave-cli-"));
-  writeFileSync(join(dir, "exwave.json"), JSON.stringify({ platform: PLATFORM, ...extra }));
+  writeFileSync(join(dir, "exwave.toml"), projectToml({ game: PLATFORM }));
   return dir;
 }
 
@@ -56,7 +57,7 @@ describe("functions new", () => {
     const dir = mkdtempSync(join(tmpdir(), "exwave-new-"));
     const out = capture();
     expect(await main(["functions", "new", "grant-reward", "--platform", PLATFORM], dir, {}, out)).toBe(0);
-    expect(JSON.parse(readFileSync(join(dir, "exwave.json"), "utf8")).platform).toBe(PLATFORM);
+    expect(parseProjectFile(readFileSync(join(dir, "exwave.toml"), "utf8")).game).toBe(PLATFORM);
     expect(readFileSync(join(dir, ".gitignore"), "utf8")).toContain(".env.local");
     expect(existsSync(join(dir, "_gitignore"))).toBe(false);
     expect(existsSync(join(dir, "functions", "hello"))).toBe(false);
@@ -194,7 +195,7 @@ describe("help", () => {
   it("prints usage", async () => {
     const out = capture();
     expect(await main([], "/", {}, out)).toBe(0);
-    expect(out.lines[0]).toMatch(/functions\s+Exwave Functions/);
+    expect(out.lines[0]).toMatch(/functions <command>\s+Exwave Functions/);
     expect(out.lines[0]).toContain("run [--env <name>] -- <cmd>");
   });
 });

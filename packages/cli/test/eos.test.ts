@@ -14,7 +14,7 @@ const PAT = jwt({ iss: "exwave-auth", sub: `eos:${P1}:0002puid`, auth_method: "e
 async function exchange(argv: string[], respond: (c: Call) => Response) {
   const server = fakeFetch(respond);
   const ctx = testContext({ fetch: server.fetch });
-  const code = await main(["auth", "tokens", "eos", ...argv], ctx.cwd, ctx.env, ctx.out, ctx);
+  const code = await main(["api", "auth", "tokens", "eos", ...argv], ctx.cwd, ctx.env, ctx.out, ctx);
   return { code, out: ctx.out, calls: server.calls };
 }
 
@@ -91,13 +91,13 @@ describe("exwave auth tokens eos", () => {
     expect(r.out.errors[0]).toMatch(/Missing --id-token/);
     r = await exchange(["--id-token", ID_TOKEN], () => Response.json({}));
     expect(r.code).toBe(2);
-    expect(r.out.errors[0]).toMatch(/No platform/);
+    expect(r.out.errors[0]).toMatch(/No game/);
     expect(r.calls).toHaveLength(0);
   });
 
   it("is listed in auth tokens --help", async () => {
     const ctx = testContext();
-    await main(["auth", "tokens", "--help"], ctx.cwd, ctx.env, ctx.out, ctx);
+    await main(["api", "auth", "tokens", "--help"], ctx.cwd, ctx.env, ctx.out, ctx);
     expect(ctx.out.lines.join("\n")).toContain("auth tokens eos --id-token");
   });
 });
@@ -118,7 +118,7 @@ describe("exwave auth providers eos", () => {
       return undefined;
     });
     const ctx = testContext({ fetch: server.fetch, login: loginFor([ORG]) });
-    const code = await main(["auth", "providers", "eos", ...argv], ctx.cwd, ctx.env, ctx.out, ctx);
+    const code = await main(["api", "auth", "providers", "eos", ...argv], ctx.cwd, ctx.env, ctx.out, ctx);
     return { code, out: ctx.out, saved, calls: server.calls.filter((c) => c.url.includes("auth-providers")) };
   }
 
@@ -143,9 +143,9 @@ describe("exwave auth providers eos", () => {
     expect(applyEosFlags(current, { disabled: true })).toEqual({ ...current, enabled: false });
   });
 
-  it("is listed in auth --help", async () => {
+  it("is listed in api auth --help", async () => {
     const ctx = testContext();
-    await main(["auth", "--help"], ctx.cwd, ctx.env, ctx.out, ctx);
+    await main(["api", "auth", "--help"], ctx.cwd, ctx.env, ctx.out, ctx);
     const help = ctx.out.lines.join("\n");
     expect(help).toContain("auth providers eos get");
     expect(help).toContain("auth tokens eos --id-token");

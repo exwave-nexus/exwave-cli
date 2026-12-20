@@ -9,7 +9,7 @@ import { bindRemote } from "../remote.js";
 import { objectLines } from "../render.js";
 
 /**
- * `exwave auth providers eos get|set`: a platform's Epic Online Services sign-in settings
+ * `exwave api auth providers eos get|set`: a platform's Epic Online Services sign-in settings
  * (GET/PUT /v1/platforms/{platform}/auth-providers/eos, Auth 0.21.0).
  *
  * Hand-written rather than a table entry because PUT replaces the whole setting: `set`
@@ -24,7 +24,7 @@ export interface EosSettings {
   deployment_ids: string[];
 }
 
-export const EOS_PROVIDER_HELP = `exwave auth providers eos: Epic Online Services sign-in
+export const EOS_PROVIDER_HELP = `exwave api auth providers eos: Epic Online Services sign-in
 
   auth providers eos get                    The platform's EOS settings
   auth providers eos set [flags]            Change them (other settings stay as they are)
@@ -38,7 +38,7 @@ Flags of set:
 Turning on needs a product ID, a client ID and a deployment ID. Changes take up to 60 s
 to apply. API keys need managed_auth: read (get) or managed_auth: write (set).
 
-Every command takes --platform <slug|uuid>, --env, --org and --json.`;
+Every command takes --game <slug>, --env, --org and --json.`;
 
 /** The settings `set` sends: the current ones with the flags applied. */
 export function applyEosFlags(
@@ -80,7 +80,7 @@ export async function eosProvider(ctx: Context, argv: string[]): Promise<number>
       },
     });
   } catch (e) {
-    throw new UsageError(`${(e as Error).message} See: exwave auth providers eos --help`);
+    throw new UsageError(`${(e as Error).message} See: exwave api auth providers eos --help`);
   }
   const { values: v, positionals } = parsed;
   const [sub, ...extra] = positionals;
@@ -88,10 +88,10 @@ export async function eosProvider(ctx: Context, argv: string[]): Promise<number>
     ctx.out.out(EOS_PROVIDER_HELP);
     return EXIT.ok;
   }
-  if (sub !== "get" && sub !== "set") throw new UsageError(`Unknown command "auth providers eos ${sub}". See: exwave auth providers eos --help`);
+  if (sub !== "get" && sub !== "set") throw new UsageError(`Unknown command "auth providers eos ${sub}". See: exwave api auth providers eos --help`);
   if (extra.length > 0) throw new UsageError(`Unexpected argument ${extra[0]}.`);
   const setFlags = v.enabled || v.disabled || v["product-id"] !== undefined || v["client-id"] || v["deployment-id"];
-  if (sub === "get" && setFlags) throw new UsageError("get takes no settings flags; use: exwave auth providers eos set …");
+  if (sub === "get" && setFlags) throw new UsageError("get takes no settings flags; use: exwave api auth providers eos set …");
   if (sub === "set" && !setFlags) throw new UsageError("Nothing to change. Pass --enabled, --disabled, --product-id, --client-id or --deployment-id.");
 
   const config = loadConfig(ctx.cwd, ctx.env, { platform: v.platform });

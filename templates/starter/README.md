@@ -11,7 +11,7 @@ exwave functions deploy             # all functions
 exwave functions logs grant-reward --follow
 ```
 
-The platform comes from `--platform`, `EXWAVE_PLATFORM`, `platform` in `exwave.json`
-(a slug or UUID), or the functions URL of your environment. In CI, use an organization
+The game comes from `--game`, `EXWAVE_GAME`, `game` in `exwave.toml`
+(its slug), or the functions URL of your environment. In CI, use an organization
 API key instead of `exwave login`: `export EXWAVE_API_KEY=exn_…` (functions: write,
 logs: read).

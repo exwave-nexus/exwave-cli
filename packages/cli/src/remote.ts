@@ -64,7 +64,7 @@ export async function optionalEnvironment(ctx: Context, flags: { env?: string; o
 }
 
 /**
- * Section 3.4 and 7: the platform from `--platform`, EXWAVE_PLATFORM, exwave.json, then
+ * Section 3.4 and 7: the game from `--game`, EXWAVE_GAME, exwave.toml, then
  * the selected env's `functions_url` references; the key from EXWAVE_API_KEY, then the
  * `exwave login` key of the platform's organization. Fills `config.platform` (a UUID),
  * `config.apiKey` and `config.logsApiKey`.
@@ -78,7 +78,7 @@ export async function bindRemote(ctx: Context, config: Config, flags: PlatformFl
     const platforms = env ? envPlatforms(env, kind) : [];
     if (platforms.length === 0) {
       throw new CliError(
-        `No platform. Pass --platform <slug or uuid>, export EXWAVE_PLATFORM, set "platform" in ${PROJECT_FILE}` +
+        `No game. Pass --game <slug>, export EXWAVE_GAME, set game in ${PROJECT_FILE} (exwave init)` +
           (list.length > 0
             ? kind
               ? ", or add a functions URL reference to your env."
@@ -87,7 +87,7 @@ export async function bindRemote(ctx: Context, config: Config, flags: PlatformFl
         EXIT.usage,
       );
     }
-    const p = await choose(ctx, platforms, (x) => x.slug, `Env ${env!.name} points at several platforms`, "Pass --platform <slug>.");
+    const p = await choose(ctx, platforms, (x) => x.slug, `Env ${env!.name} points at several platforms`, "Pass --game <slug>.");
     ref = p.id;
     account = env!.account;
   }

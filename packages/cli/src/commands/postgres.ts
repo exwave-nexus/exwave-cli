@@ -10,10 +10,10 @@ import { type ParsedArgs, target } from "./api.js";
 /**
  * Hand-written PostgreSQL commands:
  *
- *   exwave postgres connect <database_id> [--role app|read_only|owner] [--mongodb] [--print]
- *   exwave postgres mongodb on|off <database_id> [--yes]
+ *   exwave api postgres connect <database_id> [--role app|read_only|owner] [--mongodb] [--print]
+ *   exwave api postgres mongodb on|off <database_id> [--yes]
  *
- * The rest of `exwave postgres` comes from the command table (src/commands-table.ts).
+ * The rest of `exwave api postgres` comes from the command table (src/commands-table.ts).
  */
 
 const ROLES = ["app", "read_only", "owner"];
@@ -80,19 +80,19 @@ function runInTerminal(file: string, args: string[], env: NodeJS.ProcessEnv): Pr
   });
 }
 
-export const CONNECT_HELP = `Usage: exwave postgres connect <database_id> [--role app|read_only|owner] [--mongodb] [--print]
+export const CONNECT_HELP = `Usage: exwave api postgres connect <database_id> [--role app|read_only|owner] [--mongodb] [--print]
 
 Connects to a database as a role (app by default): opens psql, or mongosh with
 --mongodb, when it is on your PATH and this is a terminal. Otherwise, or with
 --print, prints the connection URL (password included: keep it out of logs).
 
   --role <role>      app for your servers and functions, read_only for reporting, owner for migrations
-  --mongodb          The MongoDB URL (needs MongoDB compatible on: exwave postgres mongodb on <database_id>)
+  --mongodb          The MongoDB URL (needs MongoDB compatible on: exwave api postgres mongodb on <database_id>)
   --print            Print the URL, never open psql or mongosh
   --json             Print {"url": …}
-  --platform <slug|uuid>   else EXWAVE_PLATFORM, exwave.json, or the env's platform`;
+  --game <slug>            else EXWAVE_GAME, exwave.toml, or the env's game`;
 
-export const MONGODB_HELP = `Usage: exwave postgres mongodb on|off <database_id> [--yes]
+export const MONGODB_HELP = `Usage: exwave api postgres mongodb on|off <database_id> [--yes]
 
 MongoDB compatible: the database also answers MongoDB drivers at
 <database>.mongo.eu.exwave.net:27017, with the same roles and passwords.
@@ -100,15 +100,15 @@ Change streams are not supported.
 
   on     Turns it on. ${RESTART}
   off    Turns it off, also with a restart. The database must have no collections
-         left (exwave postgres collections <database_id> lists them).
+         left (exwave api postgres collections <database_id> lists them).
 
   --yes              Confirm without asking (needed without a terminal)
   --json             Print the API's answer
-  --platform <slug|uuid>   else EXWAVE_PLATFORM, exwave.json, or the env's platform
+  --game <slug>            else EXWAVE_GAME, exwave.toml, or the env's game
 
-Then: exwave postgres connect <database_id> --mongodb`;
+Then: exwave api postgres connect <database_id> --mongodb`;
 
-/** `exwave postgres connect <database_id>`. */
+/** `exwave api postgres connect <database_id>`. */
 export async function postgresConnect(ctx: Context, argv: string[]): Promise<number> {
   const { values, positionals } = parse(argv, { role: { type: "string" }, mongodb: { type: "boolean" }, print: { type: "boolean" } });
   if (values.help) {
@@ -116,7 +116,7 @@ export async function postgresConnect(ctx: Context, argv: string[]): Promise<num
     return EXIT.ok;
   }
   const [id, ...more] = positionals;
-  if (!id || more.length > 0) throw new UsageError(`${id ? "Too many" : "Missing"} arguments. Usage: exwave postgres connect <database_id> [--role app|read_only|owner] [--mongodb] [--print]`);
+  if (!id || more.length > 0) throw new UsageError(`${id ? "Too many" : "Missing"} arguments. Usage: exwave api postgres connect <database_id> [--role app|read_only|owner] [--mongodb] [--print]`);
   const role = (values.role as string | undefined) ?? "app";
   if (!ROLES.includes(role)) throw new UsageError(`--role must be one of ${ROLES.join(", ")}, got "${role}".`);
   const mongodb = Boolean(values.mongodb);
@@ -129,7 +129,7 @@ export async function postgresConnect(ctx: Context, argv: string[]): Promise<num
   });
   const url = mongodb ? answer.connection.mongodb_uri : answer.connection.url;
   if (!url) {
-    throw new CliError(`MongoDB compatible is off for database ${id}. Turn it on with: exwave postgres mongodb on ${id}`, EXIT.conflict);
+    throw new CliError(`MongoDB compatible is off for database ${id}. Turn it on with: exwave api postgres mongodb on ${id}`, EXIT.conflict);
   }
   if (values.json) {
     ctx.out.out(JSON.stringify({ url }));
@@ -146,7 +146,7 @@ export async function postgresConnect(ctx: Context, argv: string[]): Promise<num
   return (ctx.run ?? runInTerminal)(file, [url], ctx.env);
 }
 
-/** `exwave postgres mongodb on|off <database_id>`. */
+/** `exwave api postgres mongodb on|off <database_id>`. */
 export async function postgresMongodb(ctx: Context, argv: string[]): Promise<number> {
   const { values, positionals } = parse(argv, { yes: { type: "boolean", short: "y" } });
   const [action, id, ...more] = positionals;
@@ -154,8 +154,8 @@ export async function postgresMongodb(ctx: Context, argv: string[]): Promise<num
     ctx.out.out(MONGODB_HELP);
     return EXIT.ok;
   }
-  if (action !== "on" && action !== "off") throw new UsageError(`Unknown command "exwave postgres mongodb ${action}". Usage: exwave postgres mongodb on|off <database_id>`);
-  if (!id || more.length > 0) throw new UsageError(`${id ? "Too many" : "Missing"} arguments. Usage: exwave postgres mongodb ${action} <database_id>`);
+  if (action !== "on" && action !== "off") throw new UsageError(`Unknown command "exwave api postgres mongodb ${action}". Usage: exwave api postgres mongodb on|off <database_id>`);
+  if (!id || more.length > 0) throw new UsageError(`${id ? "Too many" : "Missing"} arguments. Usage: exwave api postgres mongodb ${action} <database_id>`);
   const on = action === "on";
 
   if (!values.yes) {
@@ -173,7 +173,7 @@ export async function postgresMongodb(ctx: Context, argv: string[]): Promise<num
     if (e instanceof CliError && e.apiError?.code === "mongodb_collections_exist") {
       const count = (e.apiError.details as { collection_count?: unknown } | undefined)?.collection_count;
       const n = typeof count === "number" ? `${count} MongoDB collection${count === 1 ? "" : "s"}` : "MongoDB collections";
-      e.message = `Database ${id} still has ${n}. Delete ${typeof count === "number" && count === 1 ? "it" : "them"} first (exwave postgres collections ${id} lists them), then run this again.`;
+      e.message = `Database ${id} still has ${n}. Delete ${typeof count === "number" && count === 1 ? "it" : "them"} first (exwave api postgres collections ${id} lists them), then run this again.`;
     }
     throw e;
   }
@@ -184,7 +184,7 @@ export async function postgresMongodb(ctx: Context, argv: string[]): Promise<num
   }
   const state = (database?.mongodb as { state?: string | null } | undefined)?.state;
   if (result.status === 200) ctx.out.out(`MongoDB compatible is already ${action} for database ${id}.`);
-  else ctx.out.out(`MongoDB compatible is turning ${action} for database ${id}${state ? ` (${state})` : ""}. Check with: exwave postgres get ${id}`);
-  if (on) ctx.out.out(`Then connect: exwave postgres connect ${id} --mongodb`);
+  else ctx.out.out(`MongoDB compatible is turning ${action} for database ${id}${state ? ` (${state})` : ""}. Check with: exwave api postgres get ${id}`);
+  if (on) ctx.out.out(`Then connect: exwave api postgres connect ${id} --mongodb`);
   return EXIT.ok;
 }

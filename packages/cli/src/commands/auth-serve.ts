@@ -38,7 +38,7 @@ export async function planAuthServe(
     platformId = UUID.test(opts.platform) ? opts.platform.toLowerCase() : (await findPlatform(ctx, opts.platform)).platform.id;
   } else if (local.length > 0) {
     const platforms = [...new Map(local.map((r) => [r.platform.id, r.platform])).values()];
-    platformId = (await choose(ctx, platforms, (p) => p.slug, `Env ${env!.name} uses the auth mock for several platforms`, "Pass --platform <slug>.")).id;
+    platformId = (await choose(ctx, platforms, (p) => p.slug, `Env ${env!.name} uses the auth mock for several platforms`, "Pass --game <slug>.")).id;
   }
   const refs = local.filter((r) => r.platform.id === platformId);
   const port = opts.port ?? refs.find((r) => r.localPort)?.localPort ?? DEFAULT_AUTH_MOCK_PORT;
@@ -68,7 +68,7 @@ export async function authServe(ctx: Context, opts: AuthServeOptions = {}): Prom
   const seed = SEED_USERS[0];
   ctx.out.err("");
   ctx.out.err(`  Exwave auth mock  ${mock.origin}${plan.env ? `   (env ${plan.env.name})` : ""}`);
-  ctx.out.err(`  Platform          ${mock.platformId}${plan.platformId ? "" : " (the mock's default; pass --platform or use an env)"}`);
+  ctx.out.err(`  Platform          ${mock.platformId}${plan.platformId ? "" : " (the mock's default; pass --game or use an env)"}`);
   ctx.out.out(`  Publishable key   ${mock.publishableKey}`);
   if (plan.variables.length > 0) ctx.out.err(`    exwave run sets it as ${plan.variables.join(", ")}`);
   ctx.out.err(`  Test users (password ${seed?.password}): ${SEED_USERS.map((u) => u.email).join(", ")}`);

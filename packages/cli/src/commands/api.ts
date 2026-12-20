@@ -255,7 +255,7 @@ export function buildBody(ctx: Context, op: Operation, args: ParsedArgs): { body
 
 export function commandFor(op: Operation): string {
   const entry = COMMANDS.find((c) => c.op === op.id);
-  if (entry) return entry.words.join(" ");
+  if (entry) return `api ${entry.words.join(" ")}`;
   return HAND_WRITTEN[op.id]?.replace(/^exwave /, "") ?? `api ${op.id}`;
 }
 
@@ -396,7 +396,7 @@ export function mongodbLabel(mongodb: unknown): string {
   return m.state ?? "on";
 }
 
-/** A database as a row of `exwave postgres list`, with a MONGODB column. */
+/** A database as a row of `exwave api postgres list`, with a MONGODB column. */
 function databaseRow(d: Record<string, unknown>): Record<string, unknown> {
   return {
     id: d.id,
@@ -409,7 +409,7 @@ function databaseRow(d: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-/** `exwave <area> <command> …`: one developer API operation. */
+/** `exwave api <area> <command> …`: one developer API operation. */
 export async function runCommand(ctx: Context, entry: CommandEntry, argv: string[]): Promise<number> {
   const op = findOperation(entry.op);
   if (!op) throw new CliError(`${entry.op} is not in this CLI's spec (${SPEC_VERSION}).`);
@@ -465,7 +465,7 @@ export async function runApi(ctx: Context, argv: string[]): Promise<number> {
 }
 
 function usageLine(op: Operation, entry: CommandEntry): string {
-  return `${entry.words.join(" ")}${positionalParams(op).map((n) => ` <${n}>`).join("")} [flags]`;
+  return `${entry.words[0] === "api" ? "" : "api "}${entry.words.join(" ")}${positionalParams(op).map((n) => ` <${n}>`).join("")} [flags]`;
 }
 
 export function commandHelp(op: Operation, entry: CommandEntry): string {
@@ -504,7 +504,7 @@ export function commandHelp(op: Operation, entry: CommandEntry): string {
   lines.push(
     "",
     "Common flags:",
-    ...(op.pathParams.some((p) => p.name === "platform") ? ["  --platform <slug|uuid>   else EXWAVE_PLATFORM, exwave.json, or the env's platform"] : ["  --org <slug>             the organization, when you are logged in to several"]),
+    ...(op.pathParams.some((p) => p.name === "platform") ? ["  --game <slug>            else EXWAVE_GAME, exwave.toml, or the env's game"] : ["  --org <slug>             the organization, when you are logged in to several"]),
     "  --json                   print the API's JSON answer",
     ...(op.list ? ["  --all                    follow next_cursor and print every item"] : []),
     ...(entry.confirm ? ["  --yes                    confirm without asking"] : []),
@@ -518,9 +518,8 @@ const FLAG_NOTES: Record<string, string> = {
   "platforms.postgresql.create mongodb": "Same roles and passwords as SQL. Change streams are not supported.",
 };
 
-/** Hand-written commands shown in their area's help, next to the API ones. */
+/** Hand-written commands under `exwave api`, shown in their group's help next to the generated ones. */
 const HAND_HELP: Record<string, [string, string][]> = {
-  auth: [["auth serve [--port 4010] [--platform <slug|uuid>]", "Run the local auth mock for the env's platform"]],
   "auth providers": [
     ["auth providers eos get", "Epic Online Services sign-in settings"],
     ["auth providers eos set [--enabled|--disabled] [flags]", "Change them: --product-id, --client-id…, --deployment-id…"],
@@ -531,26 +530,6 @@ const HAND_HELP: Record<string, [string, string][]> = {
     ["postgres mongodb off <database_id> [--yes]", "Turn it off; the database must have no collections"],
   ],
   "auth tokens": [["auth tokens eos --id-token <jwt|->", "Exchange an EOS Connect ID token for a player access token, as a game does"]],
-  functions: [
-    ["functions new <name>", "Create functions/<name>/index.ts (and the project, if needed)"],
-    ["functions serve [--port 9000] [--env-file .env.local] [--player <id>]", "Run every function locally on the same runtime as Exwave"],
-    ["functions deploy [name…] [--no-activate] [--source-version <text>]", "Bundle and deploy (all functions when no name is given)"],
-    ["functions list", "List deployed functions"],
-    ["functions rollback <name> [version|id]", "Make an earlier version live (the previous one by default)"],
-    ["functions delete <name> --yes", "Delete a function and all its versions"],
-    ["functions logs <name> [--follow] [--since 1h] [--level error]", "Read or follow a function's logs"],
-  ],
-  "functions deployments": [["functions deployments list <name>", "List a function's versions"]],
-  "functions secrets": [
-    ["functions secrets list", "List secret names"],
-    ["functions secrets set KEY=VALUE… [--env-file <file>]", "Set secrets"],
-    ["functions secrets unset KEY…", "Remove secrets"],
-  ],
-  env: [
-    ["env list", "Your envs: usable or not, defaults, and the one this project uses"],
-    ["env show [name]", "An env's references (no values)"],
-    ["env write [--env <name>] [--file .env] [--yes]", "Merge the env's variables into a dotenv file"],
-  ],
 };
 
 /** The commands under `prefix` (one or more words), with or without deeper words. */
@@ -575,7 +554,7 @@ export function areaHelp(area: string | string[]): string {
   const rows: [string, string][] = [];
   const section = (words: string[]) => {
     const k = words.join(" ");
-    for (const h of HAND_HELP[k] ?? []) rows.push([`  ${h[0]}`, h[1]]);
+    for (const h of HAND_HELP[k] ?? []) rows.push([`  api ${h[0]}`, h[1]]);
     for (const e of under(words).filter((c) => c.words.length === words.length + 1)) {
       const op = findOperation(e.op)!;
       rows.push([`  ${usageLine(op, e).replace(/ \[flags\]$/, "")}`, op.summary ?? op.id]);
@@ -590,7 +569,7 @@ export function areaHelp(area: string | string[]): string {
   const blocks: string[] = [];
   const width = (r: [string, string][]) => Math.max(0, ...r.map((x) => x[0].length));
   const format = (r: [string, string][]) => r.map(([a, b]) => `${a.padEnd(width(r))}  ${b}`);
-  blocks.push(`exwave ${key}: ${title}`, "", ...format(rows));
+  blocks.push(`exwave api ${key}: ${title}`, "", ...format(rows));
   for (const g of subgroups) {
     const before = rows.length;
     const words = g.split(" ");
@@ -603,12 +582,12 @@ export function areaHelp(area: string | string[]): string {
     blocks.push("", `${GROUPS[g] ?? g}:`, ...format(added));
   }
   const platformLess = ["platforms", "env", "org", "me"].includes(prefix[0]!);
-  blocks.push("", `Every command takes --help, --json and ${platformLess ? "--org" : "--platform"}.`);
+  blocks.push("", `Every command takes --help, --json and ${platformLess ? "--org" : "--game"}.`);
   return blocks.join("\n");
 }
 
 export function areasSummary(): string {
-  return AREAS.map((a) => `  ${a.name.padEnd(15)} ${a.title}`).join("\n");
+  return AREAS.map((a) => `  api ${a.name.padEnd(15)} ${a.title}`).join("\n");
 }
 
 export const NOT_YET = NOT_YET_IN_THE_API.map((x) => `  - ${x}`).join("\n");
@@ -616,11 +595,15 @@ export const NOT_YET = NOT_YET_IN_THE_API.map((x) => `  - ${x}`).join("\n");
 const API_HELP = `exwave api: call any operation of the Exwave developer API
 
 Usage:
+  exwave api <service> <command> [args…] [flags]   One command per operation, e.g. exwave api platforms list
   exwave api list [--json]                         Every operation, with its command
   exwave api <operationId> [args…] [flags]         By id, e.g. exwave api platforms.fleets.get flt_123
   exwave api <METHOD> </v1/path> [flags]           By path, e.g. exwave api GET /v1/platforms/my-game/fleets
 
-The flags are the operation's (see exwave <command> --help) plus --data, --set,
+The flags are the operation's (see exwave api <command> --help) plus --data, --set,
 --query name=value, --header "Name: value", --json and --all.
+
+Services:
+${areasSummary()}
 
 Bundled spec: ${SPEC_VERSION}. Reference: https://www.exwave.net/docs/api/`;

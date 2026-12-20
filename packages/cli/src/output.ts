@@ -1,3 +1,5 @@
+import { colorEnabled, unicodeSupported } from "./ui/terminal.js";
+
 export interface Output {
   out(line: string): void;
   err(line: string): void;
@@ -6,6 +8,10 @@ export interface Output {
   color: boolean;
   /** --json: commands print the API's JSON (or their own JSON summary) instead of text. */
   json?: boolean;
+  /** Unicode symbols are safe (else the ASCII ones): see ui/terminal.ts. */
+  unicode?: boolean;
+  /** stderr is a terminal: spinners may animate. */
+  tty?: boolean;
 }
 
 /** Prints a value as JSON (for --json). */
@@ -17,7 +23,9 @@ export const consoleOutput: Output = {
   out: (l) => process.stdout.write(`${l}\n`),
   err: (l) => process.stderr.write(`${l}\n`),
   raw: (b) => process.stdout.write(b),
-  color: Boolean(process.stdout.isTTY) && !process.env.NO_COLOR,
+  color: colorEnabled(process.env, Boolean(process.stdout.isTTY)),
+  unicode: unicodeSupported(process.env),
+  tty: Boolean(process.stderr.isTTY),
 };
 
 export function table(rows: string[][]): string[] {

@@ -194,7 +194,7 @@ describe("help", () => {
   it("prints usage", async () => {
     const out = capture();
     expect(await main([], "/", {}, out)).toBe(0);
-    expect(out.lines[0]).toMatch(/functions\s+Exwave Functions/);
+    expect(out.lines[0]).toMatch(/functions <command>\s+Exwave Functions/);
     expect(out.lines[0]).toContain("run [--env <name>] -- <cmd>");
   });
 });

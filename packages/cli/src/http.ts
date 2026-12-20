@@ -30,7 +30,7 @@ export async function errorFromResponse(res: Response, what: string): Promise<Cl
       : code === "platform_forbidden"
         ? " The API key's organization does not own this platform."
         : code === "mongodb_not_enabled"
-          ? " Turn it on with: exwave postgres mongodb on <database_id>"
+          ? " Turn it on with: exwave api postgres mongodb on <database_id>"
           : retry
           ? ` Retry in ${retry} s.`
           : "";

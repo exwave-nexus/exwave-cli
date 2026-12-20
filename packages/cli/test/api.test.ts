@@ -37,7 +37,7 @@ describe("the command table", () => {
 
 describe("API commands", () => {
   it("calls the operation with path arguments, body fields, an idempotency key and the login key of the platform's org", async () => {
-    const { code, out, all } = await run(["game-servers", "fleets", "rollouts", "create", "flt_1", "--platform", "my-game", "--oci-image-id", "img_2", "--expected-revision", "7", "--expected-active-rollout-id", "null", "--json"], {
+    const { code, out, all } = await run(["api", "game-servers", "fleets", "rollouts", "create", "flt_1", "--platform", "my-game", "--oci-image-id", "img_2", "--expected-revision", "7", "--expected-active-rollout-id", "null", "--json"], {
       extra: (c) => (c.method === "POST" ? Response.json({ id: "rol_1", state: "running" }, { status: 201 }) : undefined),
     });
     expect(code).toBe(0);
@@ -51,7 +51,7 @@ describe("API commands", () => {
 
   it("converts values by the field's type, and takes --data and --set", async () => {
     const { code, all } = await run(
-      ["game-servers", "fleets", "create", "--platform", P1, "--data", '{"name":"eu","settings":{"a":1}}', "--oci-image-id", "img", "--compute-units", "2", "--ports", '[{"name":"game","port":7777}]', "--set", "settings.b=true"],
+      ["api", "game-servers", "fleets", "create", "--platform", P1, "--data", '{"name":"eu","settings":{"a":1}}', "--oci-image-id", "img", "--compute-units", "2", "--ports", '[{"name":"game","port":7777}]', "--set", "settings.b=true"],
       { extra: (c) => (c.method === "POST" ? Response.json({ id: "flt_1" }, { status: 201 }) : undefined) },
     );
     expect(code).toBe(0);
@@ -65,18 +65,18 @@ describe("API commands", () => {
   });
 
   it("names missing required fields and arguments, and refuses unknown flags (exit 2)", async () => {
-    let r = await run(["game-servers", "fleets", "create", "--platform", P1, "--name", "eu"]);
+    let r = await run(["api", "game-servers", "fleets", "create", "--platform", P1, "--name", "eu"]);
     expect(r.code).toBe(2);
     expect(r.out.errors.at(-1)).toMatch(/Missing --oci-image-id, --compute-units, --ports, --settings/);
-    r = await run(["game-servers", "fleets", "get", "--platform", P1]);
+    r = await run(["api", "game-servers", "fleets", "get", "--platform", P1]);
     expect(r.code).toBe(2);
-    expect(r.out.errors.at(-1)).toMatch(/Usage: exwave game-servers fleets get <fleet_id>/);
-    r = await run(["game-servers", "fleets", "list", "--platform", P1, "--colour"]);
+    expect(r.out.errors.at(-1)).toMatch(/Usage: exwave api game-servers fleets get <fleet_id>/);
+    r = await run(["api", "game-servers", "fleets", "list", "--platform", P1, "--colour"]);
     expect(r.code).toBe(2);
     expect(r.out.errors.at(-1)).toMatch(/Unknown flag --colour/);
-    r = await run(["game-servers", "fleets", "launch"]);
+    r = await run(["api", "game-servers", "fleets", "launch"]);
     expect(r.code).toBe(2);
-    expect(r.out.errors.join("\n")).toMatch(/Unknown command "exwave game-servers fleets launch". See: exwave game-servers fleets --help/);
+    expect(r.out.errors.join("\n")).toMatch(/Unknown command "exwave api game-servers fleets launch". See: exwave api game-servers fleets --help/);
   });
 
   it("prints lists as tables, follows cursors with --all, and passes query flags", async () => {
@@ -88,7 +88,7 @@ describe("API commands", () => {
       const u = new URL(c.url);
       return u.pathname.endsWith("/players") ? Response.json(pages[u.searchParams.get("cursor") ?? ""]) : undefined;
     };
-    let r = await run(["auth", "players", "list", "--platform", P1, "--search", "x.io", "--limit", "1"], { extra });
+    let r = await run(["api", "auth", "players", "list", "--platform", P1, "--search", "x.io", "--limit", "1"], { extra });
     expect(r.code).toBe(0);
     expect(r.out.lines[0]).toMatch(/^ID\s+EMAIL\s+CREATED_AT\s+METHOD$/);
     expect(r.out.lines[1]).toMatch(/^plr_1\s+a@x.io/);
@@ -96,17 +96,17 @@ describe("API commands", () => {
     const first = new URL(r.all.find((c) => c.url.includes("/players"))!.url);
     expect(Object.fromEntries(first.searchParams)).toEqual({ search: "x.io", limit: "1" });
 
-    r = await run(["auth", "players", "list", "--platform", P1, "--all", "--json"], { extra });
+    r = await run(["api", "auth", "players", "list", "--platform", P1, "--all", "--json"], { extra });
     expect(JSON.parse(r.out.lines.join("\n")).data.map((p: { id: string }) => p.id)).toEqual(["plr_1", "plr_2"]);
   });
 
   it("asks for --yes before destructive commands", async () => {
     const extra = (c: Call) => (c.method === "DELETE" ? new Response(null, { status: 204 }) : undefined);
-    let r = await run(["postgres", "delete", "db_1", "--platform", P1], { extra });
+    let r = await run(["api", "postgres", "delete", "db_1", "--platform", P1], { extra });
     expect(r.code).toBe(2);
     expect(r.out.errors.at(-1)).toMatch(/--yes/);
     expect(r.all.some((c) => c.method === "DELETE")).toBe(false);
-    r = await run(["postgres", "delete", "db_1", "--platform", P1, "--yes"], { extra });
+    r = await run(["api", "postgres", "delete", "db_1", "--platform", P1, "--yes"], { extra });
     expect(r.code).toBe(0);
     expect(r.all.find((c) => c.method === "DELETE")!.url).toBe(`${API}/v1/platforms/${P1}/postgresql/databases/db_1`);
     expect(r.out.lines).toEqual(["Done: Delete a PostgreSQL database."]);
@@ -123,28 +123,28 @@ describe("API commands", () => {
       [503, "unavailable", 9],
     ];
     for (const [status, code, exit] of cases) {
-      const r = await run(["game-servers", "fleets", "get", "flt_1", "--platform", P1], { extra: answer(status, code) });
+      const r = await run(["api", "game-servers", "fleets", "get", "flt_1", "--platform", P1], { extra: answer(status, code) });
       expect(r.code).toBe(exit);
       expect(r.out.errors.at(-1)).toMatch(new RegExp(`\\(${status} ${code}\\): ${code}!.* \\[request req_test\\]$`));
     }
-    const r = await run(["game-servers", "fleets", "get", "flt_1", "--platform", P1, "--json"], { extra: answer(404, "fleet_not_found") });
+    const r = await run(["api", "game-servers", "fleets", "get", "flt_1", "--platform", P1, "--json"], { extra: answer(404, "fleet_not_found") });
     expect(r.code).toBe(5);
     expect(JSON.parse(r.out.errors.at(-1)!)).toEqual({
       error: expect.objectContaining({ code: "fleet_not_found", message: expect.stringContaining("fleet_not_found!"), status: 404, request_id: "req_test", exit_code: 5 }),
     });
-    const usage = await run(["game-servers", "fleets", "get", "--json"]);
+    const usage = await run(["api", "game-servers", "fleets", "get", "--json"]);
     expect(JSON.parse(usage.out.errors.at(-1)!).error).toMatchObject({ code: "usage", exit_code: 2 });
   });
 
   it("asks which organization when a call names no platform, and takes --org", async () => {
     const orgs = [ORG_A, ORG_B];
-    let r = await run(["platforms", "list"], { orgs });
+    let r = await run(["api", "platforms", "list"], { orgs });
     expect(r.code).toBe(2);
     expect(r.out.errors.at(-1)).toMatch(/several organizations: studio-a, studio-b\. Pass --org/);
-    r = await run(["platforms", "list", "--org", "studio-b"], { orgs });
+    r = await run(["api", "platforms", "list", "--org", "studio-b"], { orgs });
     expect(r.code).toBe(0);
     expect(r.out.lines.join("\n")).toMatch(/other-game/);
-    r = await run(["platforms", "create", "--org", "studio-b", "--name", "New game", "--json"], {
+    r = await run(["api", "platforms", "create", "--org", "studio-b", "--name", "New game", "--json"], {
       orgs,
       extra: (c) => (c.method === "POST" ? Response.json({ id: "p3", slug: "new-game", name: "New game" }, { status: 201 }) : undefined),
     });
@@ -155,7 +155,7 @@ describe("API commands", () => {
   });
 
   it("uses EXWAVE_API_KEY and a platform UUID without looking anything up", async () => {
-    const r = await run(["billing", "credits", "--platform", P1], {
+    const r = await run(["api", "billing", "credits", "--platform", P1], {
       env: { EXWAVE_API_KEY: "exn_a" },
       extra: (c) => (c.url.endsWith("/billing/credits") ? Response.json({ balance_minor: 1200, currency: "eur", period: { start: "a", end: "b" } }) : undefined),
     });
@@ -168,10 +168,10 @@ describe("API commands", () => {
     const dir = tempDir();
     const pdf = new Uint8Array([37, 80, 68, 70]);
     const extra = (c: Call) => (c.url.endsWith("/document") ? new Response(pdf, { headers: { "content-type": "application/pdf" } }) : undefined);
-    let r = await run(["billing", "invoices", "pdf", "in_1", "--platform", P1], { extra });
+    let r = await run(["api", "billing", "invoices", "pdf", "in_1", "--platform", P1], { extra });
     expect(r.code).toBe(2);
     expect(r.out.errors.at(-1)).toMatch(/application\/pdf: pass --output/);
-    r = await run(["billing", "invoices", "pdf", "in_1", "--platform", P1, "--output", join(dir, "in_1.pdf")], { extra });
+    r = await run(["api", "billing", "invoices", "pdf", "in_1", "--platform", P1, "--output", join(dir, "in_1.pdf")], { extra });
     expect(r.code).toBe(0);
     expect([...readFileSync(join(dir, "in_1.pdf"))]).toEqual([...pdf]);
   });
@@ -180,7 +180,7 @@ describe("API commands", () => {
     const dir = tempDir();
     const { writeFileSync } = await import("node:fs");
     writeFileSync(join(dir, "logo.png"), new Uint8Array([1, 2, 3]));
-    const r = await run(["auth", "branding", "logo", "set", "--platform", P1, "--file", join(dir, "logo.png")], {
+    const r = await run(["api", "auth", "branding", "logo", "set", "--platform", P1, "--file", join(dir, "logo.png")], {
       extra: (c) => (c.method === "PUT" ? Response.json({ logo_url: "https://cdn/x.png" }) : undefined),
     });
     expect(r.code).toBe(0);
@@ -190,7 +190,7 @@ describe("API commands", () => {
   });
 
   it("formats Logs lines oldest first, and sends deepObject filters", async () => {
-    const r = await run(["logs", "query", "--platform", P1, "--level", "error", "--level", "warn", "--metadata", "match_id=m-42"], {
+    const r = await run(["api", "logs", "query", "--platform", P1, "--level", "error", "--level", "warn", "--metadata", "match_id=m-42"], {
       extra: (c) =>
         c.url.includes("/logs/query")
           ? Response.json({ data: [{ time: "t2", labels: { level: "error" }, metadata: {}, message: "b" }, { time: "t1", labels: { level: "warn" }, metadata: {}, message: "a" }], next_cursor: null })
@@ -222,7 +222,7 @@ describe("exwave api", () => {
     const r = await run(["api", "list", "--json"]);
     const list = JSON.parse(r.out.lines.join("\n")) as { id: string; command: string }[];
     expect(list).toHaveLength(OPERATIONS.length);
-    expect(list.find((o) => o.id === "platforms.postgresql.connection")!.command).toBe("exwave postgres url");
+    expect(list.find((o) => o.id === "platforms.postgresql.connection")!.command).toBe("exwave api postgres url");
     expect(list.find((o) => o.id === "functions.deployments.create")!.command).toBe("exwave functions deploy");
   });
 });
@@ -230,21 +230,25 @@ describe("exwave api", () => {
 describe("help", () => {
   it("lists the areas, the command's flags and the body fields", async () => {
     let r = await run(["--help"]);
-    expect(r.out.lines[0]).toMatch(/auth\s+Auth:[\s\S]*postgres\s+PostgreSQL databases/);
+    expect(r.out.lines[0]).toMatch(/api <service> <command>/);
     expect(r.out.lines[0]).toMatch(/Not in the API yet[\s\S]*Organization API keys/);
-    r = await run(["postgres"]);
-    expect(r.out.lines[0]).toMatch(/postgres url <database_id>\s+Get a database connection URL/);
-    r = await run(["game-servers", "fleets", "create", "--help"]);
+    r = await run(["api", "--help"]);
+    expect(r.out.lines[0]).toMatch(/api auth\s+Auth:[\s\S]*api postgres\s+PostgreSQL databases/);
+    r = await run(["api", "postgres"]);
+    expect(r.out.lines[0]).toMatch(/api postgres url <database_id>\s+Get a database connection URL/);
+    r = await run(["api", "game-servers", "fleets", "create", "--help"]);
     const help = r.out.lines[0]!;
-    expect(help).toMatch(/Usage: exwave game-servers fleets create \[flags\]/);
+    expect(help).toMatch(/Usage: exwave api game-servers fleets create \[flags\]/);
     expect(help).toMatch(/POST \/v1\/platforms\/\{platform\}\/fleets/);
     expect(help).toMatch(/--oci-image-id <string> \(required\)/);
     expect(r.all).toEqual([]);
   });
 
-  it("keeps the hand-written functions commands and adds the API ones", async () => {
-    const r = await run(["functions", "--help"]);
-    expect(r.out.lines[0]).toMatch(/deploy \[name…\][\s\S]*functions get <name>/);
+  it("keeps the hand-written functions commands at the top, and the API ones under api", async () => {
+    let r = await run(["functions", "--help"]);
+    expect(r.out.lines[0]).toMatch(/deploy \[name…\][\s\S]*exwave api functions --help/);
+    r = await run(["api", "functions", "--help"]);
+    expect(r.out.lines[0]).toMatch(/api functions get <name>/);
     expect(parseCommandArgs(operation("functions.get"), ["hello", "--json"]).positionals).toEqual(["hello"]);
   });
 });
@@ -255,7 +259,7 @@ describe("fetch errors", () => {
       throw new TypeError("connect ECONNREFUSED");
     });
     const ctx = testContext({ fetch, env: { EXWAVE_API_KEY: "exn_a" } });
-    const code = await main(["game-servers", "fleets", "list", "--platform", P1], ctx.cwd, ctx.env, ctx.out, ctx);
+    const code = await main(["api", "game-servers", "fleets", "list", "--platform", P1], ctx.cwd, ctx.env, ctx.out, ctx);
     expect(code).toBe(9);
     expect(ctx.out.errors.at(-1)).toMatch(/could not reach https:\/\/api.test/);
   });
@@ -264,17 +268,28 @@ describe("fetch errors", () => {
 describe("command tree", () => {
   it("groups commands by service, with help at every level", async () => {
     let r = await run(["auth", "--help"]);
-    expect(r.out.lines[0]).toMatch(/auth serve[\s\S]*Players:[\s\S]*auth players lock <player_id>[\s\S]*auth groups members add/);
-    r = await run(["auth", "groups"]);
-    expect(r.out.lines[0]).toMatch(/^exwave auth groups: Player groups/);
+    expect(r.out.lines[0]).toMatch(/auth serve[\s\S]*exwave api auth --help/);
+    r = await run(["api", "auth", "--help"]);
+    expect(r.out.lines[0]).toMatch(/Players:[\s\S]*api auth players lock <player_id>[\s\S]*api auth groups members add/);
+    r = await run(["api", "auth", "groups"]);
+    expect(r.out.lines[0]).toMatch(/^exwave api auth groups: Player groups/);
     expect(r.out.lines[0]).toMatch(/auth groups members remove <group_id> <player_key>/);
-    r = await run(["help", "game-servers", "fleets", "rollouts"]);
+    r = await run(["help", "api", "game-servers", "fleets", "rollouts"]);
     expect(r.out.lines[0]).toMatch(/game-servers fleets rollouts pause <fleet_id> <rollout_id>/);
-    r = await run(["auth", "players", "launch"]);
+    r = await run(["api", "auth", "players", "launch"]);
     expect(r.code).toBe(2);
-    expect(r.out.errors.join("\n")).toMatch(/See: exwave auth players --help/);
-    r = await run(["functions", "secrets"]);
+    expect(r.out.errors.join("\n")).toMatch(/See: exwave api auth players --help/);
+    r = await run(["functions", "--help"]);
     expect(r.out.lines[0]).toMatch(/functions secrets set KEY=VALUE/);
+  });
+
+  it("points the old top-level API commands to exwave api", async () => {
+    for (const argv of [["platforms", "list"], ["auth", "players", "list"], ["functions", "get", "hello"], ["env", "get", "dev"], ["logs", "query"]]) {
+      const r = await run(argv);
+      expect(r.code).toBe(2);
+      expect(r.out.errors.join("\n")).toContain(`moved to "exwave api ${argv.join(" ")}"`);
+      expect(r.all).toEqual([]);
+    }
   });
 
   it("gives every command a service first, and no command the words of a group", () => {

@@ -10,14 +10,14 @@ import { bindRemote } from "../remote.js";
 import { objectLines } from "../render.js";
 
 /**
- * `exwave auth tokens eos`: exchanges an EOS Connect ID token for an Exwave player access
+ * `exwave api auth tokens eos`: exchanges an EOS Connect ID token for an Exwave player access
  * token, as a game does. Calls Exwave Auth's player endpoint
  * (POST /orbit/v1/platforms/{platformId}/players/external/eos), which is not part of the
  * developer API, so the command is hand-written. No API key is sent: the ID token is the
  * credential.
  */
 
-export const EOS_TOKEN_HELP = `Usage: exwave auth tokens eos --id-token <jwt|-> [--platform <slug|uuid>] [--json]
+export const EOS_TOKEN_HELP = `Usage: exwave api auth tokens eos --id-token <jwt|-> [--platform <slug|uuid>] [--json]
 
 Exchange an Epic Online Services Connect ID token for a player access token, the way a
 game does after EOS_Connect_Login and EOS_Connect_CopyIdToken. Use it to check a
@@ -29,19 +29,19 @@ Flags:
   --json                    print Exwave's JSON answer, with the decoded claims
 
 Calls \${EXWAVE_AUTH_URL:-https://auth-prod.exwave.net}/orbit/v1/platforms/<id>/players/external/eos.
-Turn EOS on first: exwave auth providers eos set --enabled …, or Nexus → platform → Auth.`;
+Turn EOS on first: exwave api auth providers eos set --enabled …, or Nexus → platform → Auth.`;
 
 /** One line per error code of the EOS exchange: what to do about it. */
 export const EOS_ERROR_HINTS: Record<string, string> = {
   invalid_request: "Send the ID token exactly as EOS_Connect_CopyIdToken returns it (a JWT, three dot-separated parts).",
   eos_not_enabled:
-    "Check the platform, then turn EOS on: Nexus → platform → Auth → Sign-in methods → Epic Online Services, or exwave auth providers eos set --enabled.",
+    "Check the platform, then turn EOS on: Nexus → platform → Auth → Sign-in methods → Epic Online Services, or exwave api auth providers eos set --enabled.",
   invalid_token: "Exwave could not verify this as an EOS Connect ID token. Copy a new one with EOS_Connect_CopyIdToken; do not use an Epic Account (Auth interface) token.",
   id_token_expired: "The ID token has expired. Copy a fresh one with EOS_Connect_CopyIdToken and send it again.",
   client_not_allowed: "The token's client ID (aud) is not one of the platform's EOS client IDs. Add it in the platform's EOS settings.",
   deployment_not_allowed:
     "The token's product (pfpid) or deployment (pfdid) does not match the platform's EOS settings. Check the product ID and add the deployment ID.",
-  player_locked: "This player is locked on the platform. Unlock them with exwave auth players unlock, or in Nexus.",
+  player_locked: "This player is locked on the platform. Unlock them with exwave api auth players unlock, or in Nexus.",
   rate_limited: "Too many sign-ins for this platform or address. Wait for Retry-After, then try again.",
   eos_keys_unavailable: "Exwave could not read Epic's signing keys just now. Try again in a minute.",
 };
@@ -91,7 +91,7 @@ export async function eosToken(ctx: Context, argv: string[]): Promise<number> {
       },
     });
   } catch (e) {
-    throw new UsageError(`${(e as Error).message} See: exwave auth tokens eos --help`);
+    throw new UsageError(`${(e as Error).message} See: exwave api auth tokens eos --help`);
   }
   const v = parsed.values;
   if (v.help) {
@@ -101,7 +101,7 @@ export async function eosToken(ctx: Context, argv: string[]): Promise<number> {
   let idToken = v["id-token"];
   if (idToken === "-") idToken = readFileSync(0, "utf8");
   idToken = idToken?.trim();
-  if (!idToken) throw new UsageError("Missing --id-token <jwt> (or --id-token - to read it from stdin). See: exwave auth tokens eos --help");
+  if (!idToken) throw new UsageError("Missing --id-token <jwt> (or --id-token - to read it from stdin). See: exwave api auth tokens eos --help");
 
   // The endpoint takes the platform's UUID. A UUID is used as is (no login needed);
   // a slug, or no flag, is looked up like other platform commands.

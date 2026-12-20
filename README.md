@@ -9,7 +9,7 @@ calling player already verified).
 | Path | Published as | What it is |
 | --- | --- | --- |
 | `packages/functions` | `@exwave-nexus/functions` | `defineFunction`, `ctx` (`player`, `log`, `env`, ids), `json`, `HttpError`, and `database()` from `@exwave-nexus/functions/db` |
-| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs`, and one command per developer API operation, grouped by service (`exwave platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`, and `exwave api`) |
+| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`) |
 | `templates/starter` | bundled in the CLI | What `exwave functions new` creates in an empty folder |
 
 ## Install
@@ -111,39 +111,41 @@ so tokens, headers and logs match production) and prints its publishable key.
 
 ## Everything in Nexus
 
-Every operation of the [developer API](https://www.exwave.net/docs/api/) has a command.
-Commands are grouped by service, then by resource, then the action:
+Every operation of the [developer API](https://www.exwave.net/docs/api/) has a command
+under `exwave api`. Commands are grouped by service, then by resource, then the action.
+The hand-written commands (`login`, `use`, `run`, `env list|show|write`, `auth serve`
+and `functions …`) stay at the top level.
 
 | Service | Groups |
 | --- | --- |
-| `exwave platforms` | list, create, setup, services, deletion, delete |
-| `exwave auth` | `serve` (local mock), `settings`, `emails`, `branding` (`logo`), `players`, `groups` (`members`), `providers` (`eos`), `tokens` (`eos`) |
-| `exwave postgres` | list, get, create, delete, url, connect, collections, `mongodb` (on, off) |
-| `exwave functions` | new, serve, deploy, list, get, update, overview, rollback, delete, logs, `deployments`, `secrets` |
-| `exwave logs` | query, tail, usage, `labels`, `settings`, `push` |
-| `exwave assets` | `files`, `uploads`, `storage`, `rules`, usage |
-| `exwave game-servers` | `fleets` (`rollouts`), `instances`, `images`, `shards` |
-| `exwave byos` | `servers`, `enrollments`, `ssh-enrollments`, runtime, update-window |
-| `exwave billing` | get, credits, `invoices`, `plan`, `overage-cap`, portal, setup |
-| `exwave env` | list, show, write, get, create, update, delete, resolve |
-| `exwave org` | `business-details`, `cli-logins`, `default-env`, deletion, delete |
-| `exwave me` | get, `cli-logins`, `default-env` |
+| `exwave api platforms` | list, create, setup, services, deletion, delete |
+| `exwave api auth` | `settings`, `emails`, `branding` (`logo`), `players`, `groups` (`members`), `providers` (`eos`), `tokens` (`eos`) |
+| `exwave api postgres` | list, get, create, delete, url, connect, collections, `mongodb` (on, off) |
+| `exwave api functions` | get, update, overview |
+| `exwave api logs` | query, tail, usage, `labels`, `settings`, `push` |
+| `exwave api assets` | `files`, `uploads`, `storage`, `rules`, usage |
+| `exwave api game-servers` | `fleets` (`rollouts`), `instances`, `images`, `shards` |
+| `exwave api byos` | `servers`, `enrollments`, `ssh-enrollments`, runtime, update-window |
+| `exwave api billing` | get, credits, `invoices`, `plan`, `overage-cap`, portal, setup |
+| `exwave api env` | get, create, update, delete, resolve |
+| `exwave api org` | `business-details`, `cli-logins`, `default-env`, deletion, delete |
+| `exwave api me` | get, `cli-logins`, `default-env` |
 
 All of them go to `https://api.exwave.net` (`EXWAVE_API_URL` to override) with your
 `exwave login` key or `EXWAVE_API_KEY`. `--help` works at every level.
 
 ```sh
-exwave --help                                   # the services
-exwave auth --help                              # a service's groups and commands
-exwave auth players --help                      # one group
-exwave game-servers fleets rollouts create --help   # arguments, flags and body fields
-exwave platforms create --name "My game"
-exwave auth players list --search @example.com --all
-exwave auth players lock <player_id>
-exwave postgres url <database_id> --role app --json
-exwave game-servers fleets rollouts create <fleet_id> --oci-image-id <image_id> --expected-revision 3 --expected-active-rollout-id null
-exwave billing invoices pdf <invoice_id> --output invoice.pdf
-exwave logs tail --level error
+exwave api --help                               # the services
+exwave api auth --help                              # a service's groups and commands
+exwave api auth players --help                      # one group
+exwave api game-servers fleets rollouts create --help   # arguments, flags and body fields
+exwave api platforms create --name "My game"
+exwave api auth players list --search @example.com --all
+exwave api auth players lock <player_id>
+exwave api postgres url <database_id> --role app --json
+exwave api game-servers fleets rollouts create <fleet_id> --oci-image-id <image_id> --expected-revision 3 --expected-active-rollout-id null
+exwave api billing invoices pdf <invoice_id> --output invoice.pdf
+exwave api logs tail --level error
 exwave api GET /v1/platforms/my-game/fleets     # any operation, by path
 exwave api platforms.fleets.get <fleet_id>      # or by operationId
 exwave api list                                 # every operation and its command
@@ -170,12 +172,12 @@ exwave api list                                 # every operation and its comman
 ### PostgreSQL and MongoDB compatible
 
 ```sh
-exwave postgres connect <database_id>                 # psql as the app role (--role read_only|owner)
-exwave postgres create --mongodb                      # a database that MongoDB drivers can use too
-exwave postgres mongodb on <database_id>              # or turn it on later
-exwave postgres connect <database_id> --mongodb       # mongosh, with the same role and password
-exwave postgres collections <database_id>             # name, documents, size
-exwave postgres mongodb off <database_id>             # only once no collections are left
+exwave api postgres connect <database_id>                 # psql as the app role (--role read_only|owner)
+exwave api postgres create --mongodb                      # a database that MongoDB drivers can use too
+exwave api postgres mongodb on <database_id>              # or turn it on later
+exwave api postgres connect <database_id> --mongodb       # mongosh, with the same role and password
+exwave api postgres collections <database_id>             # name, documents, size
+exwave api postgres mongodb off <database_id>             # only once no collections are left
 ```
 
 With MongoDB compatible on, the database also answers MongoDB drivers at
@@ -188,7 +190,7 @@ exist: the CLI says how many and exits with code 6.
 
 `connect` opens `psql`, or `mongosh` with `--mongodb`, when it is on your PATH and you
 are in a terminal; otherwise, or with `--print`, it prints the URL (password included).
-`exwave postgres list` shows a MONGODB column (`off`, `installing`, `ready`,
+`exwave api postgres list` shows a MONGODB column (`off`, `installing`, `ready`,
 `removing`), and `get`, `--json` and `url` carry the API's `mongodb` fields.
 
 ### Epic Online Services sign-in
@@ -198,9 +200,9 @@ the platform up once (owners and admins; also in Nexus: platform → Auth → Si
 methods → Epic Online Services):
 
 ```sh
-exwave auth providers eos set --enabled --product-id <product_id> \
+exwave api auth providers eos set --enabled --product-id <product_id> \
   --client-id <client_id> --deployment-id <deployment_id> [--deployment-id <another>]
-exwave auth providers eos get
+exwave api auth providers eos get
 ```
 
 `set` changes only what its flags name; `--client-id` and `--deployment-id` replace the
@@ -211,8 +213,8 @@ To check the setup, exchange an ID token the way the game does (after `EOS_Conne
 `EOS_Connect_CopyIdToken`):
 
 ```sh
-exwave auth tokens eos --platform my-game --id-token <jwt>
-pbpaste | exwave auth tokens eos --platform my-game --id-token -   # keeps it out of shell history
+exwave api auth tokens eos --platform my-game --id-token <jwt>
+pbpaste | exwave api auth tokens eos --platform my-game --id-token -   # keeps it out of shell history
 ```
 
 It prints the 15-minute player access token, the player and the token's claims. It calls
@@ -242,7 +244,7 @@ and `pfdid`), `player_locked`, `rate_limited`, `eos_keys_unavailable`, `invalid_
 These Nexus actions have no developer API route yet, so no command: organization API
 keys; creating an organization and managing its members; PostgreSQL compute size,
 lifecycle, credential rotation, activity and usage; image registry credentials;
-uploading a shard version; reading one plan change's status (poll `exwave billing get`).
+uploading a shard version; reading one plan change's status (poll `exwave api billing get`).
 
 ## Functions
 

@@ -1,16 +1,14 @@
 import { parseArgs } from "node:util";
 import { login, logout, whoami } from "./commands/account.js";
 import { authServe } from "./commands/auth-serve.js";
-import { eosProvider } from "./commands/eos-provider.js";
-import { eosToken } from "./commands/eos-token.js";
-import { areaHelp, areasSummary, findCommand, isArea, isGroup, NOT_YET, runApi, runCommand } from "./commands/api.js";
+import { areaHelp, isArea, isGroup, NOT_YET, runApi } from "./commands/api.js";
+import { runArea } from "./commands/api-area.js";
 import { HAND_SUBCOMMANDS } from "./commands-table.js";
 import { deploy } from "./commands/deploy.js";
 import { envList, envShow, envWrite, runWithEnv, use } from "./commands/env.js";
 import { logs } from "./commands/logs.js";
 import { deployments, list, remove, rollback, secretsList, secretsSet, secretsUnset } from "./commands/manage.js";
 import { newFunction } from "./commands/new.js";
-import { postgresConnect, postgresMongodb } from "./commands/postgres.js";
 import { serve } from "./commands/serve.js";
 import { loadConfig } from "./config.js";
 import { cliVersion, type Context, systemContext } from "./context.js";
@@ -28,12 +26,15 @@ Account and project:
   whoami                        Your user and organizations, or the API key in EXWAVE_API_KEY
   use [name] [--clear]          Pick this project's env (saved in .exwave/env.json, ignored by git)
   run [--env <name>] -- <cmd>   Run a command with the env's variables
+  env list | show | write       Your envs, and writing one to a dotenv file
 
-Commands, by service (exwave <service> --help for each):
-${areasSummary()}
+Game backend:
+  functions <command>           Exwave Functions: new, serve, deploy, list, logs, secrets… (exwave functions --help)
+  auth serve                    Run the local auth mock for the env's platform
 
+Everything else, one command per API operation:
+  api <service> <command>       e.g. exwave api platforms list (exwave api --help for the services)
   api list | api <operationId> | api <METHOD> </v1/path>
-                                Any operation of the developer API
 
 Not in the API yet, so only in Nexus:
 ${NOT_YET}
@@ -59,6 +60,37 @@ Environment:
   EXWAVE_EDGE_RUNTIME_BIN       Use a local edge-runtime binary instead of Docker to bundle
   EXWAVE_CREDENTIALS_STORE=file Keep login keys in ~/.config/exwave/credentials.json (0600), not the keychain
 `;
+
+/** Help for the hand-written top-level groups. */
+const TOP_HELP: Record<string, string> = {
+  functions: `exwave functions: Exwave Functions
+
+  functions new <name>                                           Create functions/<name>/index.ts (and the project, if needed)
+  functions serve [--port 9000] [--env-file .env.local] [--player <id>]  Run every function locally on the same runtime as Exwave
+  functions deploy [name…] [--no-activate] [--source-version <text>]     Bundle and deploy (all functions when no name is given)
+  functions list                                                 List deployed functions
+  functions deployments <name>                                   List a function's versions
+  functions rollback <name> [version|id]                         Make an earlier version live (the previous one by default)
+  functions delete <name> --yes                                  Delete a function and all its versions
+  functions logs <name> [--follow] [--since 1h] [--level error]  Read or follow a function's logs
+  functions secrets list                                         List secret names
+  functions secrets set KEY=VALUE… [--env-file <file>]           Set secrets
+  functions secrets unset KEY…                                   Remove secrets
+
+More, one command per API operation: exwave api functions --help`,
+  env: `exwave env: Environments
+
+  env list                                          Your envs: usable or not, defaults, and the one this project uses
+  env show [name]                                   An env's references (no values)
+  env write [--env <name>] [--file .env] [--yes]    Merge the env's variables into a dotenv file
+
+More, one command per API operation: exwave api env --help`,
+  auth: `exwave auth: player sign-in
+
+  auth serve [--port 4010] [--platform <slug|uuid>]   Run the local auth mock for the env's platform
+
+More, one command per API operation: exwave api auth --help`,
+};
 
 /** Hand-written subcommands of an area: they go to the parser below, not the API table. */
 function handWritten(area: string, sub: string | undefined): boolean {
@@ -140,44 +172,40 @@ export async function main(
   const output: Output = json ? { ...out, json: true, color: false } : out;
   const ctx: Context = { ...systemContext(cwd, env, output), ...overrides, out: output };
 
-  // Service commands (exwave <service> [<group>…] <command> …, exwave api …) parse their own flags.
+  // API commands (exwave api <service> [<group>…] <command> …) parse their own flags.
   const [first] = argv;
   const area = first === "fn" ? "functions" : first;
   const isHelp = (a: string) => a === "--help" || a === "-h";
   try {
-    if (first === "api") return await runApi(ctx, argv.slice(1));
+    if (first === "api") {
+      const rest = argv.slice(1);
+      if (isArea(rest[0])) return await runArea(ctx, rest);
+      return await runApi(ctx, rest);
+    }
     if (first === "help") {
       const words = argv.slice(1).map((w) => (w === "fn" ? "functions" : w));
-      output.out(isGroup(words) ? areaHelp(words) : HELP);
+      if (words[0] === "api") {
+        if (!isGroup(words.slice(1))) return await runApi(ctx, ["--help"]);
+        output.out(areaHelp(words.slice(1)));
+      } else output.out(TOP_HELP[words[0] ?? ""] ?? HELP);
       return EXIT.ok;
     }
-    if (area && isArea(area)) {
-      const words = [area, ...argv.slice(1)];
-      // Hand-written: Exwave Auth's player endpoint (not a developer API operation), and the
-      // EOS settings, whose set merges flags into the current setting.
-      if (area === "auth" && words[1] === "tokens" && words[2] === "eos") return await eosToken(ctx, words.slice(3));
-      if (area === "auth" && words[1] === "providers" && words[2] === "eos") return await eosProvider(ctx, words.slice(3));
-      // Hand-written: psql or mongosh in this terminal, and MongoDB compatible with its restart prompt.
-      if (area === "postgres" && words[1] === "connect") return await postgresConnect(ctx, words.slice(2));
-      if (area === "postgres" && words[1] === "mongodb") return await postgresMongodb(ctx, words.slice(2));
-      const positional = words.filter((w) => !w.startsWith("-"));
-      const second = positional[1];
-      const helpAsked = words.some(isHelp);
-      // The deepest group named, for help: `auth players --help` → auth players.
-      let group = [area];
-      while (positional.length > group.length && isGroup([...group, positional[group.length]!])) {
-        group = [...group, positional[group.length]!];
-      }
-      const found = findCommand(words);
-      if (found && found.entry.words.length >= group.length) return await runCommand(ctx, found.entry, found.rest);
-      const groupOnly = positional.length === group.length;
-      if (handWritten(area, second) && !(groupOnly && group.length > 1)) {
-        // falls through to the hand-written commands below
-      } else if (groupOnly && (helpAsked || words.length === group.length)) {
-        output.out(areaHelp(group));
+    if (area && (isArea(area) || TOP_HELP[area])) {
+      const positional = argv.slice(1).filter((w) => !w.startsWith("-"));
+      const second = positional[0];
+      const helpAsked = argv.slice(1).some(isHelp);
+      // `exwave functions`, `exwave auth --help`: the group's help (`exwave env` lists envs).
+      if (TOP_HELP[area] && second === undefined && (helpAsked || area !== "env")) {
+        output.out(TOP_HELP[area]!);
         return EXIT.ok;
-      } else if (!handWritten(area, second)) {
-        throw new UsageError(`Unknown command "exwave ${positional.slice(0, group.length + 1).join(" ")}". See: exwave ${group.join(" ")} --help`);
+      }
+      if (!handWritten(area, second)) {
+        const words = [area, ...positional].slice(0, 4).join(" ");
+        throw new UsageError(
+          isArea(area)
+            ? `"exwave ${words}" moved to "exwave api ${words}". The API commands now live under exwave api (exwave api --help).`
+            : `Unknown command "exwave ${words}". See: exwave ${area} --help`,
+        );
       }
     }
   } catch (e) {
@@ -232,10 +260,10 @@ export async function main(
             await envWrite(ctx, { ...envFlags, file: v.file, yes: v.yes });
             return 0;
           default:
-            throw new UsageError(`Unknown command "env ${command}".\n\n${areaHelp("env")}`);
+            throw new UsageError(`Unknown command "env ${command}".\n\n${TOP_HELP.env}`);
         }
       case "auth":
-        if (command !== "serve") throw new UsageError(`Unknown command "auth ${command ?? ""}".\n\n${areaHelp("auth")}`);
+        if (command !== "serve") throw new UsageError(`Unknown command "auth ${command ?? ""}".\n\n${TOP_HELP.auth}`);
         return await authServe(ctx, { ...envFlags, port: port(v.port), platform: v.platform });
       case "functions":
       case "fn":
@@ -320,6 +348,6 @@ async function functions(
       });
       return 0;
     default:
-      throw new UsageError(`Unknown command "functions ${command ?? ""}".\n\n${areaHelp("functions")}`);
+      throw new UsageError(`Unknown command "functions ${command ?? ""}".\n\n${TOP_HELP.functions}`);
   }
 }

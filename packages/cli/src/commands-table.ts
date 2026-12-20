@@ -1,5 +1,5 @@
 /**
- * Every developer API operation has a command. A command is a few words, then the
+ * Every developer API operation has a command under `exwave api`. A command is a few words, then the
  * operation's path parameters as arguments (in path order; `{platform}` comes from
  * --platform, EXWAVE_PLATFORM, exwave.json or the env). Query parameters and the JSON
  * body's top-level fields are flags. See src/commands/api.ts.
@@ -30,7 +30,7 @@ export const AREAS: { name: string; title: string }[] = [
   { name: "me", title: "You" },
 ];
 
-/** Titles of the second-level groups, for `exwave <area> --help`. */
+/** Titles of the second-level groups, for `exwave api <area> --help`. */
 export const GROUPS: Record<string, string> = {
   "auth settings": "Managed auth settings",
   "auth emails": "Player emails",
@@ -75,7 +75,7 @@ const c = (words: string, op: string, extra: Omit<CommandEntry, "words" | "op"> 
 });
 
 export const COMMANDS: CommandEntry[] = [
-  // exwave platforms
+  // exwave api platforms
   c("platforms list", "cli.platforms.list"),
   c("platforms create", "platforms.create"),
   c("platforms setup", "platforms.setup"),
@@ -83,7 +83,7 @@ export const COMMANDS: CommandEntry[] = [
   c("platforms deletion", "platforms.deletion.inspect"),
   c("platforms delete", "platforms.delete", { confirm: true }),
 
-  // exwave auth (`auth serve`, `auth tokens eos` and `auth providers eos` are hand-written)
+  // exwave api auth (`auth serve`, `auth tokens eos` and `auth providers eos` are hand-written)
   c("auth settings get", "getManagedAuth"),
   c("auth settings enable", "enableManagedAuth"),
   c("auth settings update", "updateManagedAuth"),
@@ -115,7 +115,7 @@ export const COMMANDS: CommandEntry[] = [
   c("auth tokens trusted", "issueTrustedPlayerAccessToken"),
   c("auth tokens dev", "issueDevPlayerAccessToken"),
 
-  // exwave postgres (`postgres connect` and `postgres mongodb on|off` are hand-written)
+  // exwave api postgres (`postgres connect` and `postgres mongodb on|off` are hand-written)
   c("postgres list", "platforms.postgresql.list"),
   c("postgres get", "platforms.postgresql.get"),
   c("postgres create", "platforms.postgresql.create"),
@@ -123,14 +123,14 @@ export const COMMANDS: CommandEntry[] = [
   c("postgres url", "platforms.postgresql.connection"),
   c("postgres collections", "platforms.postgresql.collections.list"),
 
-  // exwave functions (new, serve, deploy, list, rollback, delete, logs, secrets and
+  // exwave api functions (new, serve, deploy, list, rollback, delete, logs, secrets and
   // `deployments <name>` are hand-written in cli.ts)
   c("functions get", "functions.get"),
   c("functions update", "functions.update"),
   c("functions overview", "functions.overview.get"),
   c("functions deployments get", "functions.deployments.get"),
 
-  // exwave logs
+  // exwave api logs
   c("logs query", "logs_query"),
   c("logs tail", "logs_tail"),
   c("logs labels values", "logs_list_label_values"),
@@ -141,7 +141,7 @@ export const COMMANDS: CommandEntry[] = [
   c("logs push loki", "logs_push_loki"),
   c("logs push otlp", "logs_push_otlp"),
 
-  // exwave assets
+  // exwave api assets
   c("assets files list", "list_asset_files"),
   c("assets files delete", "delete_asset_file", { confirm: true }),
   c("assets files download-urls", "sign_asset_downloads"),
@@ -157,7 +157,7 @@ export const COMMANDS: CommandEntry[] = [
   c("assets rules test", "test_asset_rules"),
   c("assets rules templates", "list_asset_rule_templates"),
 
-  // exwave game-servers
+  // exwave api game-servers
   c("game-servers fleets list", "platforms.fleets.list"),
   c("game-servers fleets get", "platforms.fleets.get"),
   c("game-servers fleets create", "platforms.fleets.create"),
@@ -178,7 +178,7 @@ export const COMMANDS: CommandEntry[] = [
   c("game-servers shards list", "platforms.shards.list"),
   c("game-servers shards create", "platforms.shards.create"),
 
-  // exwave byos
+  // exwave api byos
   c("byos servers list", "platforms.servers.list"),
   c("byos servers get", "platforms.servers.get"),
   c("byos servers delete", "platforms.servers.delete", { confirm: true }),
@@ -195,7 +195,7 @@ export const COMMANDS: CommandEntry[] = [
   c("byos ssh-enrollments target", "platforms.servers.ssh_enrollments.target.set"),
   c("byos ssh-enrollments consent", "platforms.servers.ssh_enrollments.consent"),
 
-  // exwave billing
+  // exwave api billing
   c("billing get", "platforms.billing.get"),
   c("billing credits", "platforms.billing.credits.get"),
   c("billing invoices list", "platforms.billing.invoices.list"),
@@ -207,14 +207,14 @@ export const COMMANDS: CommandEntry[] = [
   c("billing portal", "platforms.billing.portal_sessions.create"),
   c("billing setup", "platforms.billing.setup_sessions.create"),
 
-  // exwave env (list, show and write are hand-written)
+  // exwave api env (list, show and write are hand-written)
   c("env get", "environments.get"),
   c("env create", "environments.create"),
   c("env update", "environments.update"),
   c("env delete", "environments.delete", { confirm: true }),
   c("env resolve", "cli.environments.resolve"),
 
-  // exwave org
+  // exwave api org
   c("org business-details get", "organization.business_details.get"),
   c("org business-details save", "organization.business_details.save"),
   c("org cli-logins list", "organization.cli_logins.list"),
@@ -224,7 +224,7 @@ export const COMMANDS: CommandEntry[] = [
   c("org deletion", "organization.deletion.inspect"),
   c("org delete", "organization.delete", { confirm: true }),
 
-  // exwave me
+  // exwave api me
   c("me get", "cli.me"),
   c("me cli-logins list", "me.cli_logins.list"),
   c("me cli-logins sign-out", "me.cli_logins.sign_out"),
@@ -255,9 +255,9 @@ export const HAND_WRITTEN: Record<string, string> = {
   "functions.secrets.set": "exwave functions secrets set",
   "functions.secrets.delete": "exwave functions secrets unset",
   "cli.environments.list": "exwave env list",
-  getEosAuthProvider: "exwave auth providers eos get",
-  updateEosAuthProvider: "exwave auth providers eos set",
-  "platforms.postgresql.update": "exwave postgres mongodb on|off",
+  getEosAuthProvider: "exwave api auth providers eos get",
+  updateEosAuthProvider: "exwave api auth providers eos set",
+  "platforms.postgresql.update": "exwave api postgres mongodb on|off",
 };
 
 /**

@@ -8,6 +8,7 @@ import { HAND_SUBCOMMANDS } from "./commands-table.js";
 import { deploy } from "./commands/deploy.js";
 import { envList, envShow, envWrite, runWithEnv, use } from "./commands/env.js";
 import { logs } from "./commands/logs.js";
+import { mcpCommand } from "./mcp/index.js";
 import { deployments, list, remove, rollback, secretsList, secretsSet, secretsUnset } from "./commands/manage.js";
 import { newFunction } from "./commands/new.js";
 import { postgresConnect, postgresMongodb } from "./commands/postgres.js";
@@ -146,6 +147,7 @@ export async function main(
   const isHelp = (a: string) => a === "--help" || a === "-h";
   try {
     if (first === "api") return await runApi(ctx, argv.slice(1));
+    if (first === "mcp") return await mcpCommand(ctx, argv.slice(1));
     if (first === "help") {
       const words = argv.slice(1).map((w) => (w === "fn" ? "functions" : w));
       output.out(isGroup(words) ? areaHelp(words) : HELP);

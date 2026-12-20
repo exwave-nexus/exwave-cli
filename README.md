@@ -51,7 +51,7 @@ exwave mcp setup             # connect Claude Code, Cursor and other agents to E
 ```
 
 `exwave mcp setup` finds the AI agents on this machine and adds the Exwave MCP server
-(`https://mcp.exwave.net`) to the ones you pick, for every project or this one. It writes
+(`https://mcp.exwave.net/mcp`) to the ones you pick, for every project or this one. It writes
 only the URL, never a key: each agent signs in the first time. `status`, `remove` and `url`
 do the rest; `AGENTS.md` and `CLAUDE.md` are never touched. `exwave init` offers it at the end.
 

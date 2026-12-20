@@ -7,7 +7,7 @@ import type { Context } from "../context.js";
 import { CliError, EXIT, UsageError } from "../errors.js";
 import { followLines, formatLine, type LogLine, parseSse } from "../logs.js";
 import { findOperation, matchPath, OPERATIONS, type Operation, type Param } from "../operations.js";
-import { render } from "../render.js";
+import { listTable, render } from "../render.js";
 import { bindRemote, findPlatform, organizationAccount } from "../remote.js";
 import { SPEC_VERSION } from "../generated/operations.js";
 
@@ -260,7 +260,7 @@ export function commandFor(op: Operation): string {
 }
 
 /** The client and `{platform}` value for an operation. */
-async function target(ctx: Context, op: Operation, args: ParsedArgs, pathPlatform?: string): Promise<{ client: ApiClient; platform?: string }> {
+export async function target(ctx: Context, op: Operation, args: ParsedArgs, pathPlatform?: string): Promise<{ client: ApiClient; platform?: string }> {
   const flags = { platform: args.common.platform as string | undefined, env: args.common.env as string | undefined, org: args.common.org as string | undefined };
   const needsPlatform = op.pathParams.some((p) => p.name === "platform");
   if (needsPlatform) {
@@ -378,11 +378,35 @@ function print(ctx: Context, op: Operation, result: CallResult, json: boolean, a
     const lines = ((result.json as { data?: LogLine[] }).data ?? []).slice().reverse();
     if (lines.length === 0) ctx.out.err("No lines in this time range.");
     for (const l of lines) ctx.out.out(formatLine(l, ctx.out.color));
+  } else if (op.id === "platforms.postgresql.list") {
+    const items = ((result.json as { data?: Record<string, unknown>[] }).data ?? []).map(databaseRow);
+    for (const line of listTable(items)) ctx.out.out(line);
   } else {
     for (const line of render(result.json)) ctx.out.out(line);
   }
   const next = (result.json as { next_cursor?: unknown })?.next_cursor;
   if (typeof next === "string" && next) ctx.out.err(`More: add --cursor ${next}, or --all for everything.`);
+}
+
+/** "off", or MongoDB compatible's state ("installing", "ready", "removing"). */
+export function mongodbLabel(mongodb: unknown): string {
+  const m = mongodb as { enabled?: boolean; state?: string | null } | undefined;
+  if (!m || typeof m !== "object") return "-";
+  if (!m.enabled) return m.state ?? "off";
+  return m.state ?? "on";
+}
+
+/** A database as a row of `exwave postgres list`, with a MONGODB column. */
+function databaseRow(d: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: d.id,
+    tier: d.tier,
+    region: d.region,
+    state: d.state,
+    compute_state: d.compute_state,
+    mongodb: mongodbLabel(d.mongodb),
+    created_at: d.created_at,
+  };
 }
 
 /** `exwave <area> <command> …`: one developer API operation. */
@@ -470,6 +494,8 @@ export function commandHelp(op: Operation, entry: CommandEntry): string {
       lines.push("", `Body (JSON${op.body.required ? ", required" : ""}): field flags, --data '<json>' | --data @file.json | --data -, and --set a.b=value`);
       for (const [name, f] of Object.entries(props)) {
         lines.push(flag({ name, type: f.type, required: required.has(name), enum: f.enum, description: f.description }));
+        const note = FLAG_NOTES[`${op.id} ${name}`];
+        if (note) lines.push(`      ${note}`);
       }
     } else {
       lines.push("", `Body: --file <path> (${op.body.contentTypes.join(", ")})`);
@@ -487,12 +513,22 @@ export function commandHelp(op: Operation, entry: CommandEntry): string {
   return lines.join("\n");
 }
 
+/** Lines added under a body field's flag in --help, past the spec's one-line description. */
+const FLAG_NOTES: Record<string, string> = {
+  "platforms.postgresql.create mongodb": "Same roles and passwords as SQL. Change streams are not supported.",
+};
+
 /** Hand-written commands shown in their area's help, next to the API ones. */
 const HAND_HELP: Record<string, [string, string][]> = {
   auth: [["auth serve [--port 4010] [--platform <slug|uuid>]", "Run the local auth mock for the env's platform"]],
   "auth providers": [
     ["auth providers eos get", "Epic Online Services sign-in settings"],
     ["auth providers eos set [--enabled|--disabled] [flags]", "Change them: --product-id, --client-id…, --deployment-id…"],
+  ],
+  postgres: [
+    ["postgres connect <database_id> [--role app|read_only|owner] [--mongodb] [--print]", "Open psql (or mongosh with --mongodb), else print the URL"],
+    ["postgres mongodb on <database_id> [--yes]", "Turn MongoDB compatible on (restarts the database once)"],
+    ["postgres mongodb off <database_id> [--yes]", "Turn it off; the database must have no collections"],
   ],
   "auth tokens": [["auth tokens eos --id-token <jwt|->", "Exchange an EOS Connect ID token for a player access token, as a game does"]],
   functions: [

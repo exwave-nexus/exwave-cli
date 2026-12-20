@@ -29,12 +29,19 @@ export async function errorFromResponse(res: Response, what: string): Promise<Cl
       ? " Check the API key's permissions in Nexus."
       : code === "platform_forbidden"
         ? " The API key's organization does not own this platform."
-        : retry
+        : code === "mongodb_not_enabled"
+          ? " Turn it on with: exwave postgres mongodb on <database_id>"
+          : retry
           ? ` Retry in ${retry} s.`
           : "";
   // Some services send only a code ({"error":"invalid_request"}) and HTTP/2 has no status text.
   const text = `${message ? `: ${message}` : "."}${hint}${requestId ? ` [request ${requestId}]` : ""}`;
-  const err = new CliError(`${what} failed (${res.status} ${code})${text}`, exitCodeForStatus(res.status));
+  // The same words wherever MongoDB compatible is asked for (postgres create --mongodb, postgres mongodb on).
+  const full =
+    code === "mongodb_unavailable"
+      ? `MongoDB compatible cannot be turned on right now. Try again later.${requestId ? ` [request ${requestId}]` : ""}`
+      : `${what} failed (${res.status} ${code})${text}`;
+  const err = new CliError(full, exitCodeForStatus(res.status));
   err.apiError = { code, message, request_id: requestId, details, status: res.status };
   return err;
 }

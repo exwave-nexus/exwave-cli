@@ -115,12 +115,13 @@ export const COMMANDS: CommandEntry[] = [
   c("auth tokens trusted", "issueTrustedPlayerAccessToken"),
   c("auth tokens dev", "issueDevPlayerAccessToken"),
 
-  // exwave postgres
+  // exwave postgres (`postgres connect` and `postgres mongodb on|off` are hand-written)
   c("postgres list", "platforms.postgresql.list"),
   c("postgres get", "platforms.postgresql.get"),
   c("postgres create", "platforms.postgresql.create"),
   c("postgres delete", "platforms.postgresql.delete", { confirm: true }),
   c("postgres url", "platforms.postgresql.connection"),
+  c("postgres collections", "platforms.postgresql.collections.list"),
 
   // exwave functions (new, serve, deploy, list, rollback, delete, logs, secrets and
   // `deployments <name>` are hand-written in cli.ts)
@@ -256,6 +257,7 @@ export const HAND_WRITTEN: Record<string, string> = {
   "cli.environments.list": "exwave env list",
   getEosAuthProvider: "exwave auth providers eos get",
   updateEosAuthProvider: "exwave auth providers eos set",
+  "platforms.postgresql.update": "exwave postgres mongodb on|off",
 };
 
 /**

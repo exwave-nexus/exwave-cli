@@ -10,6 +10,7 @@ import { envList, envShow, envWrite, runWithEnv, use } from "./commands/env.js";
 import { logs } from "./commands/logs.js";
 import { deployments, list, remove, rollback, secretsList, secretsSet, secretsUnset } from "./commands/manage.js";
 import { newFunction } from "./commands/new.js";
+import { postgresConnect, postgresMongodb } from "./commands/postgres.js";
 import { serve } from "./commands/serve.js";
 import { loadConfig } from "./config.js";
 import { cliVersion, type Context, systemContext } from "./context.js";
@@ -156,6 +157,9 @@ export async function main(
       // EOS settings, whose set merges flags into the current setting.
       if (area === "auth" && words[1] === "tokens" && words[2] === "eos") return await eosToken(ctx, words.slice(3));
       if (area === "auth" && words[1] === "providers" && words[2] === "eos") return await eosProvider(ctx, words.slice(3));
+      // Hand-written: psql or mongosh in this terminal, and MongoDB compatible with its restart prompt.
+      if (area === "postgres" && words[1] === "connect") return await postgresConnect(ctx, words.slice(2));
+      if (area === "postgres" && words[1] === "mongodb") return await postgresMongodb(ctx, words.slice(2));
       const positional = words.filter((w) => !w.startsWith("-"));
       const second = positional[1];
       const helpAsked = words.some(isHelp);

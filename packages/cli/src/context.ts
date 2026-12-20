@@ -35,6 +35,8 @@ export interface Context {
   nexusUrl: string;
   nexusAuthUrl: string;
   authOrigin: string;
+  /** Runs a program in this terminal (psql, mongosh) and returns its exit code. Tests replace it. */
+  run?(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<number>;
 }
 
 export function cliVersion(): string {

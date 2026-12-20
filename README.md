@@ -118,7 +118,7 @@ Commands are grouped by service, then by resource, then the action:
 | --- | --- |
 | `exwave platforms` | list, create, setup, services, deletion, delete |
 | `exwave auth` | `serve` (local mock), `settings`, `emails`, `branding` (`logo`), `players`, `groups` (`members`), `providers` (`eos`), `tokens` (`eos`) |
-| `exwave postgres` | list, get, create, delete, url |
+| `exwave postgres` | list, get, create, delete, url, connect, collections, `mongodb` (on, off) |
 | `exwave functions` | new, serve, deploy, list, get, update, overview, rollback, delete, logs, `deployments`, `secrets` |
 | `exwave logs` | query, tail, usage, `labels`, `settings`, `push` |
 | `exwave assets` | `files`, `uploads`, `storage`, `rules`, usage |
@@ -166,6 +166,30 @@ exwave api list                                 # every operation and its comman
 - The commands come from the API spec bundled in the CLI (`src/generated/operations.ts`,
   built by `pnpm spec:sync`) and the tree in `src/commands-table.ts`. A test fails when an
   operation has no command.
+
+### PostgreSQL and MongoDB compatible
+
+```sh
+exwave postgres connect <database_id>                 # psql as the app role (--role read_only|owner)
+exwave postgres create --mongodb                      # a database that MongoDB drivers can use too
+exwave postgres mongodb on <database_id>              # or turn it on later
+exwave postgres connect <database_id> --mongodb       # mongosh, with the same role and password
+exwave postgres collections <database_id>             # name, documents, size
+exwave postgres mongodb off <database_id>             # only once no collections are left
+```
+
+With MongoDB compatible on, the database also answers MongoDB drivers at
+`<database>.mongo.eu.exwave.net:27017` (TLS, SCRAM-SHA-256), with the same roles and
+passwords as SQL (owner and app read and write, read_only reads). Change streams are
+not supported. It works on every plan. Turning it on or off restarts the database
+once, which takes a few seconds, so `mongodb on|off` asks first (`--yes` to skip the
+question; without a terminal, `--yes` is needed). Off is refused while collections
+exist: the CLI says how many and exits with code 6.
+
+`connect` opens `psql`, or `mongosh` with `--mongodb`, when it is on your PATH and you
+are in a terminal; otherwise, or with `--print`, it prints the URL (password included).
+`exwave postgres list` shows a MONGODB column (`off`, `installing`, `ready`,
+`removing`), and `get`, `--json` and `url` carry the API's `mongodb` fields.
 
 ### Epic Online Services sign-in
 

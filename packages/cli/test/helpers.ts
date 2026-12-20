@@ -44,10 +44,15 @@ export function tempDir(prefix = "exwave-"): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
-export function project(extra: Record<string, unknown> = {}): string {
+/** A project folder with an exwave.toml: `game` and `functions.folder` ("functions") set from the arguments. */
+export function project(extra: { game?: string; folder?: string; text?: string } = {}): string {
   const dir = tempDir("exwave-project-");
-  writeFileSync(join(dir, "exwave.json"), JSON.stringify({ functionsDir: "functions", ...extra }));
+  writeFileSync(join(dir, "exwave.toml"), projectToml(extra));
   return dir;
+}
+
+export function projectToml(extra: { game?: string; folder?: string; text?: string } = {}): string {
+  return `${extra.game ? `game = ${JSON.stringify(extra.game)}\n` : ""}${extra.text ?? ""}\n[functions]\nfolder = ${JSON.stringify(extra.folder ?? "functions")}\n`;
 }
 
 /** One organization as the fake Nexus sees it. */
@@ -161,17 +166,34 @@ export function loginFor(orgs: FakeOrg[]): StoredLogin {
   };
 }
 
-export function scriptedPrompt(choices: number[] = [], confirms: boolean[] = []): Prompt & { asked: string[] } {
+export function scriptedPrompt(
+  choices: number[] = [],
+  confirms: boolean[] = [],
+  texts: string[] = [],
+  picks: number[][] = [],
+): Prompt & { asked: string[] } {
   const asked: string[] = [];
+  const names = (items: (string | { label: string })[]) => items.map((i) => (typeof i === "string" ? i : i.label)).join(" | ");
   return {
     asked,
     async select(question, items) {
-      asked.push(`${question} ${items.join(" | ")}`);
+      asked.push(`${question} ${names(items)}`);
       return choices.shift() ?? 0;
     },
     async confirm(question) {
       asked.push(question);
       return confirms.shift() ?? false;
+    },
+    async text(question, opts) {
+      asked.push(question);
+      const value = texts.shift() ?? opts?.initial ?? "";
+      const error = opts?.validate?.(value);
+      if (error) throw new Error(`scripted answer "${value}" to "${question}" is invalid: ${error}`);
+      return value;
+    },
+    async multiselect(question, items, initiallySelected = []) {
+      asked.push(`${question} ${names(items)}`);
+      return picks.shift() ?? initiallySelected;
     },
   };
 }

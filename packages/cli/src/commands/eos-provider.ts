@@ -38,7 +38,7 @@ Flags of set:
 Turning on needs a product ID, a client ID and a deployment ID. Changes take up to 60 s
 to apply. API keys need managed_auth: read (get) or managed_auth: write (set).
 
-Every command takes --platform <slug|uuid>, --env, --org and --json.`;
+Every command takes --game <slug>, --env, --org and --json.`;
 
 /** The settings `set` sends: the current ones with the flags applied. */
 export function applyEosFlags(

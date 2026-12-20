@@ -504,7 +504,7 @@ export function commandHelp(op: Operation, entry: CommandEntry): string {
   lines.push(
     "",
     "Common flags:",
-    ...(op.pathParams.some((p) => p.name === "platform") ? ["  --platform <slug|uuid>   else EXWAVE_PLATFORM, exwave.json, or the env's platform"] : ["  --org <slug>             the organization, when you are logged in to several"]),
+    ...(op.pathParams.some((p) => p.name === "platform") ? ["  --game <slug>            else EXWAVE_GAME, exwave.toml, or the env's game"] : ["  --org <slug>             the organization, when you are logged in to several"]),
     "  --json                   print the API's JSON answer",
     ...(op.list ? ["  --all                    follow next_cursor and print every item"] : []),
     ...(entry.confirm ? ["  --yes                    confirm without asking"] : []),
@@ -582,7 +582,7 @@ export function areaHelp(area: string | string[]): string {
     blocks.push("", `${GROUPS[g] ?? g}:`, ...format(added));
   }
   const platformLess = ["platforms", "env", "org", "me"].includes(prefix[0]!);
-  blocks.push("", `Every command takes --help, --json and ${platformLess ? "--org" : "--platform"}.`);
+  blocks.push("", `Every command takes --help, --json and ${platformLess ? "--org" : "--game"}.`);
   return blocks.join("\n");
 }
 

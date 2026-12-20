@@ -30,7 +30,9 @@
     "access": "public"
   },
   "dependencies": {
+    "@clack/core": "^1.6.0",
     "@exwave-nexus/auth-mock": "^0.4.0",
-    "@napi-rs/keyring": "^2.1.2"
+    "@napi-rs/keyring": "^2.1.2",
+    "smol-toml": "^1.9.1"
   }
 }

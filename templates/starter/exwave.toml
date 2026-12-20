@@ -1,0 +1,5 @@
+# The Exwave project file: commit it. It never holds keys.
+# Reference: https://www.exwave.net/docs/cli/
+
+[functions]
+folder = "functions"

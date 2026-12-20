@@ -17,7 +17,7 @@ import { objectLines } from "../render.js";
  * credential.
  */
 
-export const EOS_TOKEN_HELP = `Usage: exwave api auth tokens eos --id-token <jwt|-> [--platform <slug|uuid>] [--json]
+export const EOS_TOKEN_HELP = `Usage: exwave api auth tokens eos --id-token <jwt|-> [--game <slug>] [--json]
 
 Exchange an Epic Online Services Connect ID token for a player access token, the way a
 game does after EOS_Connect_Login and EOS_Connect_CopyIdToken. Use it to check a
@@ -25,7 +25,7 @@ platform's EOS settings, or to get a token for testing functions and game server
 
 Flags:
   --id-token <jwt>          The EOS Connect ID token; - reads it from stdin (keeps it out of shell history)
-  --platform <slug|uuid>    else EXWAVE_PLATFORM, exwave.json, or the env's platform
+  --game <slug>             else EXWAVE_GAME, exwave.toml, or the env's game
   --json                    print Exwave's JSON answer, with the decoded claims
 
 Calls \${EXWAVE_AUTH_URL:-https://auth-prod.exwave.net}/orbit/v1/platforms/<id>/players/external/eos.

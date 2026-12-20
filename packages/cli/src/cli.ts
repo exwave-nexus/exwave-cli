@@ -14,6 +14,7 @@ import { loadConfig } from "./config.js";
 import { cliVersion, type Context, systemContext } from "./context.js";
 import { CliError, EXIT, UsageError } from "./errors.js";
 import { consoleOutput, type Output } from "./output.js";
+import { ui } from "./ui/print.js";
 import { bindRemote } from "./remote.js";
 
 export const HELP = `exwave: the Exwave command line
@@ -42,8 +43,9 @@ ${NOT_YET}
 Global options:
   --env <name>                  The env to use (else EXWAVE_ENV, .exwave/env.json, your default, the org default)
   --org <slug>                  The organization, when several have a match
-  --platform <slug|uuid>        Overrides EXWAVE_PLATFORM, exwave.json and the env
-  --json                        Print JSON instead of text (errors too, on stderr)
+  --game <slug>                 The game: overrides EXWAVE_GAME, exwave.toml and the env
+  --json                        Print JSON instead of text (errors too, on stderr); never asks
+  --no-input                    Never ask: fail with the flag to pass instead (also when CI is set)
   -h, --help, -v, --version
 
 Exit codes: 0 ok, 1 error, 2 usage, 3 not signed in (401), 4 permission denied (403),
@@ -53,7 +55,7 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 not signed in (401), 4 permission denied (
 Environment:
   EXWAVE_API_KEY                Organization API key (exn_…), for CI; takes precedence over exwave login
   EXWAVE_ENV                    Env name
-  EXWAVE_PLATFORM               Platform slug or UUID
+  EXWAVE_GAME                   Game slug or UUID
   EXWAVE_LOGS_API_KEY           Separate key for logs, if you keep them apart
   EXWAVE_API_URL                The developer API (default https://api.exwave.net)
   EXWAVE_NEXUS_URL              Nexus, for the device approval page (default https://nexus.exwave.net)
@@ -87,7 +89,7 @@ More, one command per API operation: exwave api functions --help`,
 More, one command per API operation: exwave api env --help`,
   auth: `exwave auth: player sign-in
 
-  auth serve [--port 4010] [--platform <slug|uuid>]   Run the local auth mock for the env's platform
+  auth serve [--port 4010] [--game <slug>]   Run the local auth mock for the env's game
 
 More, one command per API operation: exwave api auth --help`,
 };
@@ -152,25 +154,34 @@ function fail(out: Output, e: CliError, json: boolean): number {
       }),
     );
   } else {
-    out.err(`Error: ${e.message}`);
+    out.err(`${ui(out).c.red("Error:")} ${e.message}`);
   }
   return e.exitCode;
 }
 
 export async function main(
-  argv: string[],
+  rawArgv: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
   out: Output = consoleOutput,
   overrides: Partial<Context> = {},
 ): Promise<number> {
   // `exwave run [options] -- <command…>`: everything after `--` belongs to the command.
-  const dash = argv.indexOf("--");
+  let dash = rawArgv.indexOf("--");
+  // --game is the flag's name; --platform stays as a hidden alias, which is what the
+  // parsers below know. --no-input is global and read here.
+  const before = (dash >= 0 ? rawArgv.slice(0, dash) : rawArgv)
+    .map((a) => (a === "--game" ? "--platform" : a.startsWith("--game=") ? `--platform=${a.slice(7)}` : a));
+  const noInput = before.includes("--no-input");
+  const ownArgs = before.filter((a) => a !== "--no-input");
+  const argv = dash >= 0 ? [...ownArgs, ...rawArgv.slice(dash)] : ownArgs;
+  dash = argv.indexOf("--");
   const own = dash >= 0 ? argv.slice(0, dash) : argv;
   const passthrough = dash >= 0 ? argv.slice(dash + 1) : [];
   const json = own.includes("--json");
   const output: Output = json ? { ...out, json: true, color: false } : out;
-  const ctx: Context = { ...systemContext(cwd, env, output), ...overrides, out: output };
+  const ctx: Context = { ...systemContext(cwd, env, output, { noInput }), ...overrides, out: output };
+  if (noInput) ctx.prompt = undefined;
 
   // API commands (exwave api <service> [<group>…] <command> …) parse their own flags.
   const [first] = argv;

@@ -1,7 +1,7 @@
 /**
  * Every developer API operation has a command under `exwave api`. A command is a few words, then the
  * operation's path parameters as arguments (in path order; `{platform}` comes from
- * --platform, EXWAVE_PLATFORM, exwave.json or the env). Query parameters and the JSON
+ * --game, EXWAVE_GAME, exwave.toml or the env). Query parameters and the JSON
  * body's top-level fields are flags. See src/commands/api.ts.
  *
  * A test checks that this table and HAND_WRITTEN cover every operation in the bundled

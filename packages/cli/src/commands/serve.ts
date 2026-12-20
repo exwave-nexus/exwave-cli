@@ -50,8 +50,8 @@ export interface ServePlan {
 }
 
 /**
- * Works out what `serve` runs (section 8): the platform from `--platform`, else the env's
- * functions_url reference, else EXWAVE_PLATFORM and exwave.json; the port from `--port`,
+ * Works out what `serve` runs (section 8): the game from `--game`, else the env's
+ * functions_url reference, else EXWAVE_GAME and exwave.toml; the port from `--port`,
  * else that reference; the JWKS from the env's auth reference (the local mock through
  * host.docker.internal, or Exwave Auth); EXWAVE_DATABASE_URL from the env's postgresql_url
  * reference unless .env.local sets it.
@@ -67,13 +67,13 @@ export async function planServe(ctx: Context, config: Config, opts: ServeOptions
     platformId = UUID.test(opts.platform) ? opts.platform : (await findPlatform(ctx, opts.platform)).platform.id;
   } else if (env && envPlatforms(env, "functions_url").length > 0) {
     platformId = (
-      await choose(ctx, envPlatforms(env, "functions_url"), (p) => p.slug, `Env ${env.name} has functions on several platforms`, "Pass --platform <slug>.")
+      await choose(ctx, envPlatforms(env, "functions_url"), (p) => p.slug, `Env ${env.name} has functions on several platforms`, "Pass --game <slug>.")
     ).id;
   } else if (config.platform) {
     platformId = UUID.test(config.platform) ? config.platform : (await findPlatform(ctx, config.platform)).platform.id;
   }
   if (!platformId) {
-    warnings.push(`No platform: functions see EXWAVE_PLATFORM_ID=${NO_PLATFORM}. Use an env, or pass --platform.`);
+    warnings.push(`No platform: functions see EXWAVE_PLATFORM_ID=${NO_PLATFORM}. Use an env, or pass --game.`);
     platformId = NO_PLATFORM;
   }
   platformId = platformId.toLowerCase();

@@ -91,7 +91,7 @@ describe("exwave auth tokens eos", () => {
     expect(r.out.errors[0]).toMatch(/Missing --id-token/);
     r = await exchange(["--id-token", ID_TOKEN], () => Response.json({}));
     expect(r.code).toBe(2);
-    expect(r.out.errors[0]).toMatch(/No platform/);
+    expect(r.out.errors[0]).toMatch(/No game/);
     expect(r.calls).toHaveLength(0);
   });
 

@@ -42,7 +42,7 @@ describe("env selection (plan 3.3)", () => {
     exwave.envs![3]!.isUserDefault = true;
     expect((await selectEnvironment(ctx, {}))!.name).toBe("mine");
     // .exwave/env.json beats defaults.
-    writeFileSync(join(ctx.cwd, "exwave.json"), "{}");
+    writeFileSync(join(ctx.cwd, "exwave.toml"), "");
     await use(ctx, "staging", {});
     expect((await selectEnvironment(ctx, {}))!.name).toBe("staging");
     // EXWAVE_ENV beats .exwave/env.json.
@@ -133,7 +133,7 @@ describe("env list and show", () => {
 });
 
 describe(".exwave folder", () => {
-  it("sits next to exwave.json, ignores itself, and is found from sub-folders", async () => {
+  it("sits next to exwave.toml, ignores itself, and is found from sub-folders", async () => {
     const root = project();
     const sub = join(root, "web", "src");
     mkdirSync(sub, { recursive: true });
@@ -147,7 +147,7 @@ describe(".exwave folder", () => {
     expect(existsSync(join(root, ".exwave", "env.json"))).toBe(false);
   });
 
-  it("uses the current folder without exwave.json, checks the env, and needs a terminal to pick", async () => {
+  it("uses the current folder without exwave.toml, checks the env, and needs a terminal to pick", async () => {
     const { ctx } = setup([exwave]);
     await expect(use(ctx, "locked", {})).rejects.toThrow(/not usable/);
     await expect(use(ctx, undefined, {})).rejects.toThrow(/Name the env/);
@@ -285,7 +285,7 @@ describe("platform commands (plan 3.4)", () => {
 
   it("explains a missing platform", async () => {
     const { ctx } = setup([exwave]);
-    await expect(bindRemote(ctx, loadConfig(project(), {}), {})).rejects.toThrow(/No platform.*--platform/);
+    await expect(bindRemote(ctx, loadConfig(project(), {}), {})).rejects.toThrow(/No game.*--game/);
   });
 });
 

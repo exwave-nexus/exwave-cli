@@ -90,7 +90,7 @@ Connects to a database as a role (app by default): opens psql, or mongosh with
   --mongodb          The MongoDB URL (needs MongoDB compatible on: exwave api postgres mongodb on <database_id>)
   --print            Print the URL, never open psql or mongosh
   --json             Print {"url": …}
-  --platform <slug|uuid>   else EXWAVE_PLATFORM, exwave.json, or the env's platform`;
+  --game <slug>            else EXWAVE_GAME, exwave.toml, or the env's game`;
 
 export const MONGODB_HELP = `Usage: exwave api postgres mongodb on|off <database_id> [--yes]
 
@@ -104,7 +104,7 @@ Change streams are not supported.
 
   --yes              Confirm without asking (needed without a terminal)
   --json             Print the API's answer
-  --platform <slug|uuid>   else EXWAVE_PLATFORM, exwave.json, or the env's platform
+  --game <slug>            else EXWAVE_GAME, exwave.toml, or the env's game
 
 Then: exwave api postgres connect <database_id> --mongodb`;
 

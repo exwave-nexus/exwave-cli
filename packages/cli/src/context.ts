@@ -2,19 +2,40 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_API_URL, DEFAULT_AUTH_ORIGIN, DEFAULT_NEXUS_AUTH_URL, DEFAULT_NEXUS_URL } from "./constants.js";
 import { type CredentialStore, systemCredentialStore } from "./credentials.js";
 import type { Fetch } from "./http.js";
 import { consoleOutput, type Output } from "./output.js";
 import { standalone } from "./standalone.js";
+import { clackPrompt } from "./ui/prompt.js";
+import { ASCII, UNICODE } from "./ui/terminal.js";
 
-/** Questions the CLI can ask. Absent when stdin or stderr is not a terminal (CI). */
+/** An item of a select or multiselect, with an optional dimmed hint after it. */
+export interface Choice {
+  label: string;
+  hint?: string;
+}
+
+export interface TextOptions {
+  placeholder?: string;
+  initial?: string;
+  /** Returns an error message, or undefined when the value is fine. */
+  validate?(value: string): string | undefined;
+}
+
+/**
+ * Questions the CLI can ask. Absent when it must not ask: stdin or stderr is not a
+ * terminal, CI is set, or --json or --no-input was passed. Commands then fail with the
+ * flag to pass instead.
+ */
 export interface Prompt {
   /** Returns the index of the chosen item. */
-  select(question: string, items: string[]): Promise<number>;
-  confirm(question: string): Promise<boolean>;
+  select(question: string, items: (string | Choice)[], opts?: { initial?: number }): Promise<number>;
+  confirm(question: string, initial?: boolean): Promise<boolean>;
+  text(question: string, opts?: TextOptions): Promise<string>;
+  /** Returns the indexes of the chosen items. */
+  multiselect(question: string, items: (string | Choice)[], initiallySelected?: number[]): Promise<number[]>;
 }
 
 /** Everything a command touches outside its arguments, so tests can replace it. */
@@ -57,30 +78,6 @@ export function urls(env: NodeJS.ProcessEnv): Pick<Context, "apiUrl" | "nexusUrl
   };
 }
 
-export function terminalPrompt(): Prompt {
-  const ask = async (question: string): Promise<string> => {
-    const rl = createInterface({ input: process.stdin, output: process.stderr });
-    try {
-      return (await rl.question(question)).trim();
-    } finally {
-      rl.close();
-    }
-  };
-  return {
-    async select(question, items) {
-      process.stderr.write(`${question}\n`);
-      items.forEach((item, i) => process.stderr.write(`  ${i + 1}) ${item}\n`));
-      for (;;) {
-        const answer = Number(await ask(`Choose 1-${items.length}: `));
-        if (Number.isInteger(answer) && answer >= 1 && answer <= items.length) return answer - 1;
-      }
-    },
-    async confirm(question) {
-      return /^y(es)?$/i.test(await ask(`${question} [y/N] `));
-    },
-  };
-}
-
 export function openInBrowser(url: string): void {
   const [command, args] =
     process.platform === "darwin"
@@ -97,8 +94,8 @@ export function openInBrowser(url: string): void {
   }
 }
 
-export function systemContext(cwd: string, env: NodeJS.ProcessEnv, out: Output = consoleOutput): Context {
-  const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY) && !env.CI;
+export function systemContext(cwd: string, env: NodeJS.ProcessEnv, out: Output = consoleOutput, opts: { noInput?: boolean } = {}): Context {
+  const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY) && !env.CI && !out.json && !opts.noInput;
   const u = urls(env);
   return {
     cwd,
@@ -106,7 +103,7 @@ export function systemContext(cwd: string, env: NodeJS.ProcessEnv, out: Output =
     out,
     fetch: (input, init) => fetch(input, init),
     store: systemCredentialStore(env, u.nexusUrl, out),
-    prompt: interactive ? terminalPrompt() : undefined,
+    prompt: interactive ? clackPrompt(out.unicode ? UNICODE : ASCII, out.color) : undefined,
     openUrl: openInBrowser,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     hostname: hostname(),

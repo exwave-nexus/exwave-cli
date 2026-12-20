@@ -9,7 +9,7 @@ calling player already verified).
 | Path | Published as | What it is |
 | --- | --- | --- |
 | `packages/functions` | `@exwave-nexus/functions` | `defineFunction`, `ctx` (`player`, `log`, `env`, ids), `json`, `HttpError`, and `database()` from `@exwave-nexus/functions/db` |
-| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`) |
+| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | Task commands (`exwave init / status / deploy / logs / db`), `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`) |
 | `templates/starter` | bundled in the CLI | What `exwave functions new` creates in an empty folder |
 
 ## Install
@@ -36,6 +36,40 @@ No Node.js needed. With Node.js, `npm install -g exwave` or `npx exwave` work to
 The binaries are not signed yet. Downloaded through the scripts that does not matter; a
 binary downloaded with a browser may be blocked by macOS (`xattr -d com.apple.quarantine
 <file>`) or flagged by Windows SmartScreen. The Linux binaries need glibc: on Alpine, use npm.
+
+## Your game in a few commands
+
+```sh
+exwave login                 # once per machine
+cd my-game && exwave init    # pick or create the game, writes exwave.toml
+exwave status                # what the game uses, and the state of each part
+exwave functions new reward  # server-side code in functions/reward/index.ts
+exwave deploy                # deploy what exwave.toml declares
+exwave logs --level error    # follow the game's logs (--since 1h for past lines)
+exwave db open               # the database's tables in Nexus (url, connect: psql)
+```
+
+`exwave.toml` sits at the game's root and is committed; it never holds keys:
+
+```toml
+game = "hollow-reach"        # the game's slug in Exwave
+engine = "unity"             # unity, unreal, godot or other
+
+[functions]
+folder = "Backend/Functions" # default: functions
+
+[envs.dev]                   # optional: another game for one env (exwave use dev)
+game = "hollow-reach-dev"
+```
+
+The game comes from `--game`, then `EXWAVE_GAME`, then the current env's `[envs.<name>]`
+section, then `game`. Unknown keys are an error that names them. When something is
+missing the CLI asks for it in a terminal; with `--json`, `--no-input`, `CI` set or no
+terminal it never asks, and fails with the flag to pass instead.
+
+The output uses a few common Unicode symbols (never Nerd Font glyphs) with ASCII
+stand-ins where Unicode is not safe, such as the old Windows console or `TERM=linux`.
+`EXWAVE_ASCII=1` forces ASCII. Colour follows `NO_COLOR` and `FORCE_COLOR`.
 
 ## A function
 
@@ -81,7 +115,7 @@ exwave logout                         # revokes this machine's keys
   `exwave use`), then your personal default, then the org default. A name finds your
   personal env first, then the org env. When several organizations match, the CLI
   asks, or fails with the candidates when it cannot ask (CI); `--org <slug>` settles it.
-- `.exwave/` sits next to `exwave.json` (or in the folder where you ran `exwave use`),
+- `.exwave/` sits next to `exwave.toml` (or in the folder where you ran `exwave use`),
   is found from sub-folders, and holds a `.gitignore` with `*`, so it never shows up
   in git and your own `.gitignore` is not touched. It never holds secrets.
 - `exwave run` replaces variables your shell already sets, with a one-line warning
@@ -105,7 +139,7 @@ exwave functions serve                # terminal 2: functions for the env's plat
 exwave run -- npm run dev             # terminal 3
 ```
 
-`exwave auth serve [--port] [--platform <slug|uuid>]` runs `@exwave-nexus/auth-mock`
+`exwave auth serve [--port] [--game <slug>]` runs `@exwave-nexus/auth-mock`
 with the platform of the env's local publishable key reference (the real platform ID,
 so tokens, headers and logs match production) and prints its publishable key.
 
@@ -152,7 +186,7 @@ exwave api list                                 # every operation and its comman
 ```
 
 - A command is its words, then the operation's path parameters as arguments. The
-  platform comes from `--platform`, `EXWAVE_PLATFORM`, `exwave.json` or the env, as for
+  game comes from `--game`, `EXWAVE_GAME`, `exwave.toml` or the env, as for
   Functions; calls that name no platform (`platforms list`, `org`, `env`, `me`) take
   `--org` when you are logged in to several organizations.
 - Query parameters and the JSON body's top-level fields are flags (`--oci-image-id`,
@@ -213,8 +247,8 @@ To check the setup, exchange an ID token the way the game does (after `EOS_Conne
 `EOS_Connect_CopyIdToken`):
 
 ```sh
-exwave api auth tokens eos --platform my-game --id-token <jwt>
-pbpaste | exwave api auth tokens eos --platform my-game --id-token -   # keeps it out of shell history
+exwave api auth tokens eos --game my-game --id-token <jwt>
+pbpaste | exwave api auth tokens eos --game my-game --id-token -   # keeps it out of shell history
 ```
 
 It prints the 15-minute player access token, the player and the token's claims. It calls
@@ -249,7 +283,7 @@ uploading a shard version; reading one plan change's status (poll `exwave api bi
 ## Functions
 
 ```sh
-npx exwave functions new grant-reward --platform <slug or uuid>
+npx exwave functions new grant-reward --game <slug>
 exwave functions serve                 # Docker; http://localhost:9000/<platform>/grant-reward or /grant-reward
 exwave functions secrets set STEAM_WEB_API_KEY=…
 exwave functions deploy                # bundles with edge-runtime 1.80.0, uploads, activates
@@ -257,7 +291,7 @@ exwave functions logs grant-reward --follow
 exwave functions rollback grant-reward # previous version
 ```
 
-The platform comes from `--platform`, `EXWAVE_PLATFORM`, `platform` in `exwave.json`
+The game comes from `--game`, `EXWAVE_GAME`, `game` in `exwave.toml`
 (optional; a slug or UUID), then the selected env's functions URL references. The key
 comes from `EXWAVE_API_KEY` (functions: write, logs: read), then your `exwave login`
 key for the platform's organization.

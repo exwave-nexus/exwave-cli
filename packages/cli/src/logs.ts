@@ -10,20 +10,28 @@ export interface LogLine {
 }
 
 export interface LogFilter {
-  function: string;
+  /** One function's lines (source=function). Without it, every line of the game. */
+  function?: string;
   level?: string[];
   contains?: string;
   requestId?: string;
+  /** Label filters (service, fleet, region, env): each repeatable. */
+  labels?: Record<string, string[] | undefined>;
+  /** Metadata filters (player_id, server, match_id). */
+  metadata?: Record<string, string | undefined>;
 }
 
 function filterQuery(f: LogFilter): Record<string, string | string[] | undefined> {
-  return {
-    source: "function",
+  const q: Record<string, string | string[] | undefined> = {
+    source: f.function ? "function" : undefined,
     function: f.function,
     level: f.level && f.level.length > 0 ? f.level : undefined,
     contains: f.contains,
     "metadata.request_id": f.requestId,
   };
+  for (const [k, v] of Object.entries(f.labels ?? {})) if (v && v.length > 0) q[k] = v;
+  for (const [k, v] of Object.entries(f.metadata ?? {})) if (v) q[`metadata.${k}`] = v;
+  return q;
 }
 
 /** Parses `30s`, `15m`, `2h`, `1d` or an absolute time into Unix ms. */

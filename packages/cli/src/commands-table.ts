@@ -270,5 +270,5 @@ export const NOT_YET_IN_THE_API = [
   "PostgreSQL compute size, lifecycle (pause/resume), credential rotation, activity and usage",
   "Image registry credentials",
   "Uploading a shard version",
-  "Reading one plan change's status (poll: exwave billing get)",
+  "Reading one plan change's status (poll: exwave api billing get)",
 ];

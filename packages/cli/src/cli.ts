@@ -10,6 +10,11 @@ import { logs } from "./commands/logs.js";
 import { deployments, list, remove, rollback, secretsList, secretsSet, secretsUnset } from "./commands/manage.js";
 import { newFunction } from "./commands/new.js";
 import { serve } from "./commands/serve.js";
+import { type AfterInit, init } from "./commands/init.js";
+import { status } from "./commands/status.js";
+
+/** Run at the end of exwave init. */
+const afterInit: AfterInit | undefined = undefined;
 import { loadConfig } from "./config.js";
 import { cliVersion, type Context, systemContext } from "./context.js";
 import { CliError, EXIT, UsageError } from "./errors.js";
@@ -21,8 +26,13 @@ export const HELP = `exwave: the Exwave command line
 
 Usage: exwave <command> [options]
 
-Account and project:
+Start here:
   login [--no-browser]          Approve this machine in Nexus (once); keys go to the OS keychain
+  init [--game <slug>] [--engine unity|unreal|godot|other] [--create] [--force]
+                                Link this folder to a game: writes exwave.toml
+  status                        What the game uses, and the state of each part
+
+Account and project:
   logout                        Revoke this machine's keys and forget them
   whoami                        Your user and organizations, or the API key in EXWAVE_API_KEY
   use [name] [--clear]          Pick this project's env (saved in .exwave/env.json, ignored by git)
@@ -116,6 +126,9 @@ function parse(argv: string[]) {
       player: { type: "string" },
       clear: { type: "boolean" },
       "no-browser": { type: "boolean" },
+      engine: { type: "string" },
+      create: { type: "boolean" },
+      force: { type: "boolean" },
       "no-activate": { type: "boolean" },
       "source-version": { type: "string" },
       yes: { type: "boolean", short: "y" },
@@ -228,7 +241,8 @@ export async function main(
   try {
     parsed = parse(own);
   } catch (e) {
-    return fail(output, new UsageError(`${(e as Error).message}${json ? "" : `\n\n${HELP}`}`), json);
+    const message = (e as Error).message.replace(/'--platform <value>'/, "'--game <slug>'");
+    return fail(output, new UsageError(`${message}${json ? "" : ". See: exwave --help"}`), json);
   }
   const { values: v, positionals: p } = parsed;
   if (v.version) {
@@ -245,6 +259,12 @@ export async function main(
     switch (group) {
       case "login":
         await login(ctx, { browser: !v["no-browser"] });
+        return 0;
+      case "init":
+        await init(ctx, { game: v.platform, engine: v.engine, org: v.org, create: v.create, force: v.force }, afterInit);
+        return 0;
+      case "status":
+        await status(ctx, { platform: v.platform, env: v.env, org: v.org });
         return 0;
       case "logout":
         await logout(ctx);

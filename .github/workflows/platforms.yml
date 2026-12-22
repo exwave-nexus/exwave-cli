@@ -53,6 +53,10 @@ jobs:
         env: { TEST_KEYCHAIN: "1" }
         run: |
           chmod +x dist-bin/exwave-${{ matrix.target }}
+          codesign -dvv "dist-bin/exwave-${{ matrix.target }}" || true
+          codesign --verify --strict --verbose=2 "dist-bin/exwave-${{ matrix.target }}" || true
+          codesign --force --sign - "dist-bin/exwave-${{ matrix.target }}"
+          codesign --verify --strict --verbose=2 "dist-bin/exwave-${{ matrix.target }}"
           bash install/test-binary.sh "$PWD/dist-bin/exwave-${{ matrix.target }}"
       - name: install.sh with the latest release, as a user runs it
         run: |

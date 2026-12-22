@@ -21,21 +21,26 @@ function game(toml: string, fns: string[] = []) {
 }
 
 describe("exwave deploy", () => {
-  it("deploys the declared functions live, and skips what comes later", async () => {
-    const ctx = game(`game = "${P1}"\n[functions]\nfolder = "functions"\n[server]\nfleet = "main"\n`, ["a", "b"]);
+  it("deploys the declared functions live", async () => {
+    const ctx = game(`game = "${P1}"\n[functions]\nfolder = "functions"\n`, ["a", "b"]);
     const { fetch, calls } = fakeFetch(() => Response.json({ id: "d", version: 1, digest: digestOf(bytes), active: true }, { status: 201 }));
     await deployTask(ctx, [], { sourceVersion: "v1" }, { bundler, fetchImpl: fetch });
     expect(calls.map((c) => c.url)).toEqual([`https://api.exwave.net/v1/platforms/${P1}/functions/a/deployments`, `https://api.exwave.net/v1/platforms/${P1}/functions/b/deployments`]);
-    const err = ctx.out.errors.join("\n");
-    expect(err).toMatch(/! Skipping \[server\]: deploying game servers comes in a later release/);
-    expect(err).toMatch(new RegExp(`\\* Deploying to ${P1}`));
+    expect(ctx.out.errors.join("\n")).toMatch(new RegExp(`\\* Deploying to ${P1}`));
     expect(ctx.out.lines.join("\n")).toMatch(/a: version 1 live/);
   });
 
-  it("refuses what it cannot deploy yet, and says when there is nothing", async () => {
+  it("deploys nothing when the server part cannot go ahead", async () => {
+    const ctx = game(`game = "${P1}"\n[functions]\nfolder = "functions"\n[server]\nfleet = "main"\n`, ["a"]);
+    ctx.docker = async () => ({ code: 1, output: "Cannot connect to the Docker daemon" });
+    const { fetch, calls } = fakeFetch(() => Response.json({}));
+    await expect(deployTask(ctx, [], { yes: true }, { bundler, fetchImpl: fetch })).rejects.toThrow(/Docker is not running/);
+    expect(calls).toEqual([]);
+  });
+
+  it("says when there is nothing to deploy, and refuses unknown parts", async () => {
     const ctx = game(`game = "${P1}"\n`);
     await expect(deployTask(ctx, [], {})).rejects.toThrow(/Nothing to deploy: exwave.toml declares no \[functions\]/);
-    await expect(deployTask(ctx, ["server"], {})).rejects.toThrow(/exwave deploy server is not available yet/);
     await expect(deployTask(ctx, ["everything"], {})).rejects.toThrow(/takes functions, assets, server/);
   });
 });

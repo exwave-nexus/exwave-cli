@@ -4,6 +4,7 @@ import { authServe } from "./commands/auth-serve.js";
 import { areaHelp, isArea, isGroup, NOT_YET, runApi } from "./commands/api.js";
 import { runArea } from "./commands/api-area.js";
 import { HAND_SUBCOMMANDS } from "./commands-table.js";
+import { assets, ASSETS_HELP } from "./commands/assets.js";
 import { deploy } from "./commands/deploy.js";
 import { envList, envShow, envWrite, runWithEnv, use } from "./commands/env.js";
 import { logs } from "./commands/logs.js";
@@ -11,6 +12,7 @@ import { mcpCommand, offerMcpSetup } from "./mcp/index.js";
 import { deployments, list, remove, rollback, secretsList, secretsSet, secretsUnset } from "./commands/manage.js";
 import { newFunction } from "./commands/new.js";
 import { serve } from "./commands/serve.js";
+import { server, SERVER_HELP } from "./commands/server.js";
 import { type AfterInit, init } from "./commands/init.js";
 import { status } from "./commands/status.js";
 import { DB_HELP, db, deployTask, gameLogs } from "./commands/tasks.js";
@@ -36,9 +38,13 @@ Start here:
   init [--game <slug>] [--engine unity|unreal|godot|other] [--create] [--force]
                                 Link this folder to a game: writes exwave.toml
   status                        What the game uses, and the state of each part
-  deploy [functions]            Deploy what exwave.toml declares (functions go live at once)
+  deploy [functions] [assets] [server]
+                                Deploy what exwave.toml declares (asks before a server rollout)
   logs [--since 1h] [--level error] [--player <id>] [--server <name>] [--fleet <name>]
                                 Follow the game's logs (--since or --no-follow: past lines)
+  assets push | publish | pull | ls
+                                Game files in versions: upload, make live, roll back, download
+  server init | build | deploy  Your game server: a Dockerfile, its image, and its fleet
   db open | url | connect       The game's database: tables in Nexus, connection URL, psql
   mcp setup | status | remove | url
                                 Connect your AI agents (Claude, Cursor…) to Exwave
@@ -85,7 +91,7 @@ Environment:
 `;
 
 /** Top-level groups whose API commands moved under exwave api: their other words are checked there. */
-const GROUPS_WITH_API = new Set(["functions", "env", "auth"]);
+const GROUPS_WITH_API = new Set(["functions", "env", "auth", "assets"]);
 
 /** Help for the hand-written top-level commands and groups. */
 const TOP_HELP: Record<string, string> = {
@@ -133,9 +139,17 @@ More, one command per API operation: exwave api logs --help`,
 
   deploy                       Everything exwave.toml declares
   deploy functions             Bundle every function and make it live
-  --source-version <text>      Shown in Nexus next to the version (default: the git commit)
+  deploy assets                Push the assets folder and publish it
+  deploy server                Build the server image, push it and roll it out; asks first
 
-Assets and game servers come in a later release.`,
+  --tag <name>                 The assets version and image tag (default: from git describe --tags)
+  --yes                        Do not ask before the server rollout
+  --immediate                  Server: stop running sessions now (default: when each one ends)
+  --source-version <text>      Functions: shown in Nexus next to the version (default: the git commit)
+
+More: exwave functions --help, exwave assets --help, exwave server --help`,
+  assets: ASSETS_HELP,
+  server: SERVER_HELP,
   db: DB_HELP,
   auth: `exwave auth: player sign-in
 
@@ -173,6 +187,15 @@ function parse(argv: string[]) {
       fleet: { type: "string", multiple: true },
       service: { type: "string", multiple: true },
       function: { type: "string" },
+      folder: { type: "string" },
+      location: { type: "string" },
+      "dry-run": { type: "boolean" },
+      versions: { type: "boolean" },
+      tag: { type: "string" },
+      image: { type: "string" },
+      immediate: { type: "boolean" },
+      build: { type: "string" },
+      dockerfile: { type: "string" },
       role: { type: "string" },
       mongodb: { type: "boolean" },
       create: { type: "boolean" },
@@ -317,7 +340,49 @@ export async function main(
         await status(ctx, { platform: v.platform, env: v.env, org: v.org });
         return 0;
       case "deploy":
-        await deployTask(ctx, p.slice(1), { platform: v.platform, ...envFlags, sourceVersion: v["source-version"] });
+        await deployTask(ctx, p.slice(1), {
+          platform: v.platform,
+          ...envFlags,
+          sourceVersion: v["source-version"],
+          tag: v.tag,
+          location: v.location,
+          yes: v.yes,
+          immediate: v.immediate,
+        });
+        return 0;
+      case "assets":
+        await assets(ctx, p.slice(1), {
+          platform: v.platform,
+          ...envFlags,
+          folder: v.folder,
+          location: v.location,
+          dryRun: v["dry-run"],
+          force: v.force,
+          yes: v.yes,
+          versions: v.versions,
+        });
+        return 0;
+      case "server":
+        if (p.length === 1) {
+          output.out(SERVER_HELP);
+          return 0;
+        }
+        if (v.fleet && v.fleet.length > 1) throw new UsageError("Pass one --fleet.");
+        await server(ctx, p.slice(1), {
+          platform: v.platform,
+          ...envFlags,
+          tag: v.tag,
+          image: v.image,
+          fleet: v.fleet?.[0],
+          create: v.create,
+          port: v.port,
+          immediate: v.immediate,
+          yes: v.yes,
+          build: v.build,
+          dockerfile: v.dockerfile,
+          engine: v.engine,
+          force: v.force,
+        });
         return 0;
       case "logs":
         if (p.length > 1) {

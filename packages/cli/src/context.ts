@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_API_URL, DEFAULT_AUTH_ORIGIN, DEFAULT_NEXUS_AUTH_URL, DEFAULT_NEXUS_URL } from "./constants.js";
 import { type CredentialStore, systemCredentialStore } from "./credentials.js";
+import type { DockerRunner } from "./docker.js";
 import type { Fetch } from "./http.js";
 import { consoleOutput, type Output } from "./output.js";
 import { standalone } from "./standalone.js";
@@ -58,6 +59,8 @@ export interface Context {
   authOrigin: string;
   /** Runs a program in this terminal (psql, mongosh) and returns its exit code. Tests replace it. */
   run?(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<number>;
+  /** Runs Docker (see docker.ts). Tests replace it. */
+  docker?: DockerRunner;
 }
 
 export function cliVersion(): string {

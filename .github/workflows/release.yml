@@ -45,6 +45,24 @@ jobs:
         run: cp install/install.sh install/install.ps1 dist-bin/
       - uses: actions/upload-artifact@v4
         with:
+          name: unsigned-binaries
+          path: dist-bin/
+          retention-days: 3
+
+  release:
+    needs: binaries
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: unsigned-binaries, path: dist-bin }
+      - run: bash scripts/sign-macos.sh dist-bin
+      - name: Check the macOS binary
+        run: |
+          chmod +x dist-bin/exwave-darwin-arm64
+          TEST_KEYCHAIN=1 bash install/test-binary.sh "$PWD/dist-bin/exwave-darwin-arm64"
+      - uses: actions/upload-artifact@v4
+        with:
           name: exwave-binaries
           path: dist-bin/
           retention-days: 14
@@ -69,4 +87,4 @@ jobs:
 
             Or with npm: `npm install -g exwave`.
 
-            The binaries are not signed yet. The install scripts check each download against SHA256SUMS. If you download a binary with a browser instead, macOS may refuse to open it (run `xattr -d com.apple.quarantine exwave-darwin-*`) and Windows SmartScreen may warn about it.
+            The binaries carry no developer signature yet. The install scripts check each download against SHA256SUMS. If you download a binary with a browser instead, macOS may refuse to open it (run `xattr -d com.apple.quarantine exwave-darwin-*`) and Windows SmartScreen may warn about it.

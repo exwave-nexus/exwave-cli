@@ -33,7 +33,7 @@ Run it again to update. `EXWAVE_VERSION=0.5.0` installs a given release,
 `EXWAVE_INSTALL=<dir>` another folder, and `EXWAVE_NO_MODIFY_PATH=1` leaves your PATH alone.
 No Node.js needed. With Node.js, `npm install -g exwave` or `npx exwave` work too.
 
-The binaries are not signed yet. Downloaded through the scripts that does not matter; a
+The binaries carry no developer signature yet. Downloaded through the scripts that does not matter; a
 binary downloaded with a browser may be blocked by macOS (`xattr -d com.apple.quarantine
 <file>`) or flagged by Windows SmartScreen. The Linux binaries need glibc: on Alpine, use npm.
 

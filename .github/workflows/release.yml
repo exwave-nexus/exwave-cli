@@ -51,7 +51,8 @@ jobs:
 
   release:
     needs: binaries
-    runs-on: macos-latest
+    # Intel: GitHub often has no Apple Silicon machine free. It signs both binaries.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -59,8 +60,8 @@ jobs:
       - run: bash scripts/sign-macos.sh dist-bin
       - name: Check the macOS binary
         run: |
-          chmod +x dist-bin/exwave-darwin-arm64
-          TEST_KEYCHAIN=1 bash install/test-binary.sh "$PWD/dist-bin/exwave-darwin-arm64"
+          chmod +x dist-bin/exwave-darwin-x64
+          TEST_KEYCHAIN=1 bash install/test-binary.sh "$PWD/dist-bin/exwave-darwin-x64"
       - uses: actions/upload-artifact@v4
         with:
           name: exwave-binaries

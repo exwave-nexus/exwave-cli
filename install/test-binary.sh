@@ -22,21 +22,37 @@ mkdir "$work/game"
 (cd "$work/game" && "$bin" functions new hello)
 [ -f "$work/game/functions/hello/index.ts" ] || fail "functions new wrote no function"
 
-# Reads the OS keychain through its native module: signed out, so exit code 3.
-set +e
-"$bin" whoami >"$work/whoami.txt" 2>&1
-code=$?
-set -e
-cat "$work/whoami.txt"
-[ "$code" = 3 ] || fail "whoami signed out: exit $code, expected 3"
-if grep -qiE "keychain is not available|native|cannot find module" "$work/whoami.txt"; then fail "the OS keychain did not load"; fi
+# Signed out: a command that needs a login fails with exit code 3.
+expect_code() { # expect_code CODE NAME command...
+  local want="$1" name="$2" code=0
+  shift 2
+  "$@" >"$work/$name.txt" 2>&1 || code=$?
+  cat "$work/$name.txt"
+  [ "$code" = "$want" ] || fail "$name: exit $code, expected $want"
+}
+expect_code 3 signed-out "$bin" api platforms list
 
-# Reaches Exwave over TLS: a bad key is refused (401), so exit code 3 again.
-set +e
-EXWAVE_API_KEY=exn_invalid "$bin" whoami >"$work/key.txt" 2>&1
-code=$?
-set -e
-cat "$work/key.txt"
-[ "$code" = 3 ] || fail "whoami with a bad key: exit $code, expected 3"
+# Reaches Exwave over TLS: a bad key is refused, so exit code 3 again.
+EXWAVE_API_KEY=exn_invalid expect_code 3 bad-key "$bin" api platforms list
+grep -q "401" "$work/bad-key.txt" || fail "a bad key did not get a 401 from Exwave"
+
+# Reads the OS keychain through the embedded native module: an entry like the one exwave
+# login writes, with no organization in it, put there by another program.
+if [ "${TEST_KEYCHAIN:-}" = 1 ]; then
+  account="nexus.exwave.net/login"
+  login='{"user":{"id":"u1","email":"keychain-test@example.com"},"organizations":[]}'
+  case "$(uname -s)" in
+    Darwin) security add-generic-password -U -A -s exwave-cli -a "$account" -w "$login" ;;
+    *)
+      npm install --silent --no-save --prefix "$work/npm" @napi-rs/keyring@2.1.2
+      (cd "$work/npm" && node -e 'new (require("@napi-rs/keyring").Entry)("exwave-cli", process.argv[1]).setPassword(process.argv[2])' "$account" "$login")
+      ;;
+  esac
+  expect_code 0 keychain "$bin" whoami
+  grep -q "keychain-test@example.com, logged in from the system keychain" "$work/keychain.txt" || fail "the login in the OS keychain was not read"
+  "$bin" logout
+  expect_code 0 after-logout "$bin" whoami
+  grep -q "Not logged in" "$work/after-logout.txt" || fail "logout left the login in the keychain"
+fi
 
 echo "OK: exwave $version"

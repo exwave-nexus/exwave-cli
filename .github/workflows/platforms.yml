@@ -50,6 +50,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: binaries, path: dist-bin }
       - name: The binary of this commit
+        env: { TEST_KEYCHAIN: "1" }
         run: |
           chmod +x dist-bin/exwave-${{ matrix.target }}
           bash install/test-binary.sh "$PWD/dist-bin/exwave-${{ matrix.target }}"
@@ -80,6 +81,7 @@ jobs:
         with: { name: binaries, path: dist-bin }
       - name: The binary of this commit
         shell: bash
+        env: { TEST_KEYCHAIN: "1" }
         run: bash install/test-binary.sh "$PWD/dist-bin/exwave-${{ matrix.target }}.exe"
       - name: install.ps1 with the latest release, in Windows PowerShell 5.1
         shell: powershell

@@ -134,11 +134,11 @@ RUN apt-get update \\
  && rm -rf /var/lib/apt/lists/*
 
 # Runs as an ordinary user, not root.
-RUN useradd --create-home --uid 1000 game
+RUN useradd --create-home --uid 10001 game
 WORKDIR /game
 COPY --chown=game:game ${list([`${p.build}/`, "./"])}
 RUN ${list(["chmod", "+x", `./${p.executable}`])}
-USER game
+USER 10001
 
 # What players connect to.
 EXPOSE ${expose}

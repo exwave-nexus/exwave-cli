@@ -1,0 +1,98 @@
+name: Platforms
+# Runs the standalone binaries and the install scripts on real Windows and macOS machines
+# (x64 and arm64). The CI workflow covers Linux.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/platforms.yml"
+      - "install/**"
+      - "packages/cli/**"
+      - "scripts/build-binaries.mjs"
+      - "pnpm-lock.yaml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
+      - run: pnpm install --frozen-lockfile
+      - run: bun run build:binaries
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries
+          path: dist-bin/
+          retention-days: 3
+
+  macos:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: darwin-arm64 }
+          - { os: macos-15-intel, target: darwin-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: binaries, path: dist-bin }
+      - name: The binary of this commit
+        run: |
+          chmod +x dist-bin/exwave-${{ matrix.target }}
+          bash install/test-binary.sh "$PWD/dist-bin/exwave-${{ matrix.target }}"
+      - name: install.sh with the latest release, as a user runs it
+        run: |
+          export HOME="$RUNNER_TEMP/home" SHELL=/bin/zsh
+          mkdir -p "$HOME"
+          cat install/install.sh | sh | tee first.txt
+          grep -q "Installed" first.txt
+          grep -q '\.exwave/bin' "$HOME/.zshrc"
+          zsh -ic 'command -v exwave && exwave --version'
+          cat install/install.sh | sh | tee second.txt
+          grep -q "Already up to date" second.txt
+          bash install/test-binary.sh "$HOME/.exwave/bin/exwave"
+
+  windows:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: windows-x64 }
+          - { os: windows-11-arm, target: windows-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: binaries, path: dist-bin }
+      - name: The binary of this commit
+        shell: bash
+        run: bash install/test-binary.sh "$PWD/dist-bin/exwave-${{ matrix.target }}.exe"
+      - name: install.ps1 with the latest release, in Windows PowerShell 5.1
+        shell: powershell
+        run: ./install/test-install-windows.ps1
+      - name: install.ps1 again, in PowerShell 7
+        shell: pwsh
+        run: ./install/test-install-windows.ps1 -Again
+      - name: A new terminal finds exwave on the user PATH
+        shell: pwsh
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+          $found = (Get-Command exwave).Source
+          if ($found -ne "$env:USERPROFILE\.exwave\bin\exwave.exe") { throw "Found $found" }
+          exwave --version
+          cmd /c "exwave --version"
+          if ($LASTEXITCODE -ne 0) { throw "cmd could not run exwave" }

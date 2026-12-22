@@ -3,56 +3,74 @@ import { type Config, loadConfig, PROJECT_FILE } from "../config.js";
 import type { Context } from "../context.js";
 import { CliError, EXIT, UsageError } from "../errors.js";
 import { formatLine, LogsApi, parseSince } from "../logs.js";
-import { readProjectEnv } from "../project.js";
 import { bindRemote, findPlatform } from "../remote.js";
+import { printJson } from "../output.js";
 import { ui } from "../ui/print.js";
+import { deployAssets } from "./assets.js";
 import { listLocalFunctions } from "./bundle.js";
 import { deploy as deployFunctions, type DeployOptions } from "./deploy.js";
 import { postgresConnect } from "./postgres.js";
-
-export interface TaskFlags {
-  platform?: string;
-  env?: string;
-  org?: string;
-}
+import { prepareServerDeploy, type ServerDeployment } from "./server.js";
+import { targetName, type TaskFlags } from "./target.js";
 
 const PARTS = ["functions", "assets", "server"] as const;
 type Part = (typeof PARTS)[number];
 
-/** "hollow-reach (env dev)": what a command acts on, for its first line. */
-function targetName(ctx: Context, config: Config, flags: TaskFlags): string {
-  const game = config.project?.game && config.platform === config.project.game ? config.project.game : (config.platform ?? "?");
-  const env = flags.env ?? ctx.env.EXWAVE_ENV ?? readProjectEnv(ctx.cwd)?.value.environment;
-  return `${game}${env ? ` (env ${env})` : ""}`;
+export interface DeployTaskFlags extends TaskFlags {
+  sourceVersion?: string;
+  tag?: string;
+  location?: string;
+  yes?: boolean;
+  immediate?: boolean;
 }
 
 /**
- * `exwave deploy [functions|assets|server]`: deploys what exwave.toml declares, or one
- * part. Functions go live straight away. Assets and servers arrive in a later release;
- * a server rollout will ask first.
+ * `exwave deploy [functions] [assets] [server]`: deploys what exwave.toml declares, or the
+ * parts named. Functions and assets go live straight away. A server rollout asks first,
+ * before anything is deployed, and comes last: new servers find their functions and assets.
  */
-export async function deployTask(ctx: Context, parts: string[], flags: TaskFlags & { sourceVersion?: string }, opts: Pick<DeployOptions, "bundler" | "fetchImpl"> = {}): Promise<void> {
+export async function deployTask(ctx: Context, parts: string[], flags: DeployTaskFlags, opts: Pick<DeployOptions, "bundler" | "fetchImpl"> = {}): Promise<void> {
   const u = ui(ctx.out);
   for (const p of parts) if (!(PARTS as readonly string[]).includes(p)) throw new UsageError(`exwave deploy takes ${PARTS.join(", ")}, or nothing for all of them; not "${p}".`);
   const config = loadConfig(ctx.cwd, ctx.env, { platform: flags.platform, envName: flags.env });
-  const declared: Part[] = [];
   const project = config.project;
+  const declared: Part[] = [];
   if (project?.functions || (!project && existsSync(config.functionsDir)) || listLocalFunctions(config).length > 0) declared.push("functions");
   if (project?.assets) declared.push("assets");
   if (project?.server) declared.push("server");
-  const wanted = (parts.length > 0 ? parts : declared) as Part[];
+  const wanted = parts.length > 0 ? PARTS.filter((p) => parts.includes(p)) : declared;
   if (wanted.length === 0) {
     throw new CliError(`Nothing to deploy: ${project ? `${PROJECT_FILE} declares no [functions], [assets] or [server]` : `no ${PROJECT_FILE} here (run exwave init)`}.`, EXIT.usage);
   }
-  for (const part of wanted.filter((p) => p !== "functions")) {
-    if (parts.includes(part)) throw new CliError(`exwave deploy ${part} is not available yet: it comes with exwave ${part === "server" ? "server" : "assets"} in a later release.`, EXIT.usage);
-    u.warn(`Skipping [${part}]: deploying ${part === "server" ? "game servers" : "assets"} comes in a later release.`);
-  }
-  if (!wanted.includes("functions")) return;
 
+  // With --json, one part prints its own answer; several are gathered in one object.
+  const results: Record<string, unknown> = {};
+  const gather = ctx.out.json && wanted.length > 1;
+  const part = async (name: Part, work: (c: Context) => Promise<void>) => {
+    if (!gather) return work(ctx);
+    const lines: string[] = [];
+    await work({ ...ctx, out: { ...ctx.out, out: (l) => lines.push(l) } });
+    results[name] = lines.length > 0 ? JSON.parse(lines.join("\n")) : null;
+  };
+
+  let rollout: ServerDeployment | undefined;
+  let serverContext = ctx;
+  const serverLines: string[] = [];
+  if (wanted.includes("server")) {
+    if (gather) serverContext = { ...ctx, out: { ...ctx.out, out: (l) => serverLines.push(l) } };
+    rollout = await prepareServerDeploy(serverContext, { platform: flags.platform, env: flags.env, org: flags.org, tag: flags.tag, yes: flags.yes, immediate: flags.immediate });
+  }
   await bindRemote(ctx, config, flags);
-  u.info(`Deploying to ${targetName(ctx, config, flags)}`);
-  await deployFunctions(config, [], ctx.env, ctx.out, { activate: true, sourceVersion: flags.sourceVersion, ...opts });
+  if (wanted.some((p) => p !== "server")) u.info(`Deploying to ${targetName(config)}`);
+  if (wanted.includes("functions")) {
+    await part("functions", (c) => deployFunctions(config, [], c.env, c.out, { activate: true, sourceVersion: flags.sourceVersion, ...opts }));
+  }
+  if (wanted.includes("assets")) await part("assets", (c) => deployAssets(c, { platform: flags.platform, env: flags.env, org: flags.org, tag: flags.tag, location: flags.location }));
+  if (rollout) {
+    await rollout.run();
+    if (gather) results.server = JSON.parse(serverLines.join("\n"));
+  }
+  if (gather) printJson(ctx.out, results);
 }
 
 export interface GameLogsFlags extends TaskFlags {
@@ -93,7 +111,7 @@ export async function gameLogs(ctx: Context, flags: GameLogsFlags): Promise<void
   const out = ctx.out;
   const follow = flags.follow ?? flags.since === undefined;
   if (follow) {
-    ui(out).info(`Following ${targetName(ctx, config, flags)}'s logs. Ctrl-C to stop; the stream closes after 10 minutes.`);
+    ui(out).info(`Following ${targetName(config)}'s logs. Ctrl-C to stop; the stream closes after 10 minutes.`);
     await client.tail(
       filter,
       {

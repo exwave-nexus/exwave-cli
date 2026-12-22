@@ -240,6 +240,7 @@ export const HAND_SUBCOMMANDS: Record<string, (string | undefined)[]> = {
   functions: ["new", "serve", "deploy", "list", "ls", "deployments", "rollback", "delete", "secrets", "logs"],
   env: [undefined, "list", "ls", "show", "write"],
   auth: ["serve"],
+  assets: ["push", "publish", "pull", "ls", "list"],
 };
 
 /** Operations with a hand-written command only, and that command. */

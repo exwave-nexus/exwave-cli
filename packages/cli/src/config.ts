@@ -103,8 +103,12 @@ export interface Config {
   /** exwave.toml, when the project has one. */
   project: ProjectFile | undefined;
   functionsDir: string;
-  /** The game (platform) slug or UUID, before it is looked up. */
+  /** The game (platform) slug or UUID; its UUID once bindRemote looked it up. */
   platform: string | undefined;
+  /** The game as the person named it, for messages. */
+  game: string | undefined;
+  /** The env known without asking Nexus: --env, EXWAVE_ENV or exwave use. */
+  envName: string | undefined;
   apiKey: string | undefined;
   logsApiKey: string | undefined;
   /** https://api.exwave.net, or EXWAVE_API_URL. */
@@ -137,11 +141,15 @@ export function loadConfig(cwd: string, env: NodeJS.ProcessEnv, flags: { platfor
   const root = found ?? resolve(cwd);
   const project = found ? readProjectFile(found) : undefined;
   const trim = (u: string) => u.replace(/\/+$/, "");
+  const envName = flags.envName || env.EXWAVE_ENV || readProjectEnv(root)?.value.environment;
+  const game = gameFor(project, env, flags, envName);
   return {
     root,
     project,
     functionsDir: join(root, project?.functions?.folder ?? "functions"),
-    platform: gameFor(project, env, flags, flags.envName || env.EXWAVE_ENV || readProjectEnv(root)?.value.environment),
+    platform: game,
+    game,
+    envName,
     apiKey: env.EXWAVE_API_KEY,
     logsApiKey: env.EXWAVE_LOGS_API_KEY ?? env.EXWAVE_API_KEY,
     apiUrl: trim(env.EXWAVE_API_URL || DEFAULT_API_URL),

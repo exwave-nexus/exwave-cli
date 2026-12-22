@@ -9,7 +9,7 @@ calling player already verified).
 | Path | Published as | What it is |
 | --- | --- | --- |
 | `packages/functions` | `@exwave-nexus/functions` | `defineFunction`, `ctx` (`player`, `log`, `env`, ids), `json`, `HttpError`, and `database()` from `@exwave-nexus/functions/db` |
-| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | Task commands (`exwave init / status / deploy / logs / db`), `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`) |
+| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | Task commands (`exwave init / status / deploy / logs / db`, `exwave assets push / publish / pull / ls`, `exwave server init / build / deploy`), `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`) |
 | `templates/starter` | bundled in the CLI | What `exwave functions new` creates in an empty folder |
 
 ## Install
@@ -44,6 +44,8 @@ exwave login                 # once per machine
 cd my-game && exwave init    # pick or create the game, writes exwave.toml
 exwave status                # what the game uses, and the state of each part
 exwave functions new reward  # server-side code in functions/reward/index.ts
+exwave assets push           # upload the game files players download
+exwave server init           # write a Dockerfile for the Linux server build
 exwave deploy                # deploy what exwave.toml declares
 exwave logs --level error    # follow the game's logs (--since 1h for past lines)
 exwave db open               # the database's tables in Nexus (url, connect: psql)
@@ -64,6 +66,15 @@ engine = "unity"             # unity, unreal, godot or other
 [functions]
 folder = "Backend/Functions" # default: functions
 
+[assets]
+folder = "Assets/Remote"     # the files players download
+manifest = "exwave-assets.lock" # optional: this is the default
+
+[server]
+build = "Builds/Server"      # where your engine puts the Linux server build
+dockerfile = "Server.Dockerfile"
+fleet = "main"               # default: main
+
 [envs.dev]                   # optional: another game for one env (exwave use dev)
 game = "hollow-reach-dev"
 ```
@@ -76,6 +87,48 @@ terminal it never asks, and fails with the flag to pass instead.
 The output uses a few common Unicode symbols (never Nerd Font glyphs) with ASCII
 stand-ins where Unicode is not safe, such as the old Windows console or `TERM=linux`.
 `EXWAVE_ASCII=1` forces ASCII. Colour follows `NO_COLOR` and `FORCE_COLOR`.
+
+`exwave deploy` runs the parts the file declares: functions, then assets, then the server.
+Functions and assets go live at once. The server rollout asks first, before anything is
+deployed (`--yes` skips the question). `exwave deploy assets` runs one part, and `--tag v1.4`
+names the assets version and the image.
+
+## Game files
+
+```sh
+exwave assets push               # upload new and changed files, write exwave-assets.lock
+exwave assets publish v1.4       # make them live for players, under this name
+exwave assets publish v1.3       # roll back: an old name goes live again, as it was
+exwave assets pull               # on another machine: download the manifest's files
+exwave assets ls                 # what changed here (--versions: published versions)
+```
+
+Commit `exwave-assets.lock`: it lists every file with its size and SHA-256, so any commit
+names the exact files it needs, and Git holds none of them. A file's content is stored once,
+so a push sends only what changed. Hidden files and Unity's `.meta` files are left out.
+
+A game reads `_exwave/assets/live.json` from Asset Storage, which lists the live version's
+files, then downloads `_exwave/assets/objects/<sha256>` for each one it does not have.
+`publish` creates the access rules that let every player read both. Pushed files are readable
+too, before you publish them, by a player who asks for the file list: do not push secrets. A
+file can be 5 GiB at most. Nothing deletes files no version uses any more
+(`exwave api assets files delete`).
+
+## Game servers
+
+```sh
+exwave server init               # Server.Dockerfile for your engine, and [server]
+exwave server build              # docker build, to check it
+exwave server deploy --tag v1.4  # build, push to Exwave's registry, roll out to the fleet
+```
+
+This needs Docker, and a Linux x86-64 server build in the `build` folder. By default each
+server is replaced when its session ends; `--immediate` stops running sessions. `--create`
+creates the fleet when there is none, with 1 compute unit, 1 spare server and at most 5
+servers: it uses credits. `--image <image>` pushes an image you built yourself.
+
+Pushing needs an image credential, which you create in Nexus: the CLI opens the page and runs
+`docker login`. In CI, set `EXWAVE_REGISTRY_USERNAME` and `EXWAVE_REGISTRY_PASSWORD`.
 
 ## A function
 

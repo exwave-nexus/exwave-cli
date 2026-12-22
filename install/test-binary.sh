@@ -36,24 +36,23 @@ expect_code 3 signed-out "$bin" api platforms list
 EXWAVE_API_KEY=exn_invalid expect_code 3 bad-key "$bin" api platforms list
 grep -q "401" "$work/bad-key.txt" || fail "a bad key did not get a 401 from Exwave"
 
-# Reads the OS keychain through the embedded native module: an entry like the one exwave
-# login writes, with no organization in it, put there by another program. CI machines only:
-# it replaces, then deletes, the login stored on the machine.
-if [ "${TEST_KEYCHAIN:-}" = 1 ]; then
-  account="nexus.exwave.net/login"
-  login='{"user":{"id":"u1","email":"keychain-test@example.com"},"organizations":[]}'
-  case "$(uname -s)" in
-    Darwin) security add-generic-password -U -A -s exwave-cli -a "$account" -w "$login" ;;
-    *)
-      npm install --silent --no-save --prefix "$work/npm" @napi-rs/keyring@2.1.2
-      (cd "$work/npm" && node -e 'new (require("@napi-rs/keyring").Entry)("exwave-cli", process.argv[1]).setPassword(process.argv[2])' "$account" "$login")
-      ;;
-  esac
-  # Logout names the login it found, then deletes it.
-  expect_code 0 keychain "$bin" logout
-  grep -q "Logged out keychain-test@example.com" "$work/keychain.txt" || fail "the login in the OS keychain was not read"
-  "$bin" logout >"$work/again.txt" 2>&1 || true
-  if grep -q "keychain-test@example.com" "$work/again.txt"; then fail "logout left the login in the keychain"; fi
+# Signs in, reads the login back in another run, and signs out, against a fake Exwave.
+# TEST_KEYCHAIN=1 insists on the OS keychain, reached through the embedded native module.
+if command -v node >/dev/null; then
+  node "$(dirname "$0")/fake-exwave.mjs" "$work/url.txt" &
+  fake=$!
+  trap 'kill "$fake" 2>/dev/null || true; rm -rf "$work"' EXIT
+  for _ in $(seq 50); do [ -s "$work/url.txt" ] && break; sleep 0.2; done
+  url="$(cat "$work/url.txt")"
+  export EXWAVE_API_URL="$url" EXWAVE_NEXUS_URL="$url" EXWAVE_NEXUS_AUTH_URL="$url/auth"
+  expect_code 0 login "$bin" login --no-browser
+  grep -q "Logged in as keychain-test@example.com" "$work/login.txt" || fail "login"
+  if [ "${TEST_KEYCHAIN:-}" = 1 ]; then grep -q "Keys stored in the system keychain" "$work/login.txt" || fail "the login did not go to the OS keychain"; fi
+  expect_code 0 whoami "$bin" whoami
+  grep -q "keychain-test@example.com" "$work/whoami.txt" || fail "the stored login was not read back"
+  expect_code 0 logout "$bin" logout
+  expect_code 0 after "$bin" whoami
+  grep -q "Not logged in" "$work/after.txt" || fail "logout left the login behind"
 fi
 
 echo "OK: exwave $version"

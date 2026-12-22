@@ -167,7 +167,7 @@ describe("local main worker", () => {
     expect(fetches).toBe(2);
   });
 
-  it("accepts an EOS player access token", async () => {
+  it("accepts EOS, Steam and Meta player access tokens", async () => {
     const { publicKey, privateKey } = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
     const jwk = await crypto.subtle.exportKey("jwk", publicKey);
     const jwksFetch = (async () => Response.json({ keys: [{ ...jwk, kid: "eos-test" }] })) as typeof fetch;
@@ -193,7 +193,11 @@ describe("local main worker", () => {
     expect(res.status).toBe(200);
     const player = JSON.parse(Buffer.from(invoked.at(-1)!.headers.get("x-exwave-player")!, "base64url").toString());
     expect(player).toMatchObject({ id: `eos:${puid}`, method: "eos", platform_id: P1, anonymous: false });
-    const unknown = await handler(new Request("http://localhost:9000/hello", { headers: { authorization: `Bearer ${await sign(claims("steam"))}` } }));
+    for (const method of ["steam", "meta"]) {
+      const answer = await handler(new Request("http://localhost:9000/hello", { headers: { authorization: `Bearer ${await sign(claims(method))}` } }));
+      expect(answer.status).toBe(200);
+    }
+    const unknown = await handler(new Request("http://localhost:9000/hello", { headers: { authorization: `Bearer ${await sign(claims("epic"))}` } }));
     expect(unknown.status).toBe(401);
   });
 

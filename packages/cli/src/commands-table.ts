@@ -83,7 +83,7 @@ export const COMMANDS: CommandEntry[] = [
   c("platforms deletion", "platforms.deletion.inspect"),
   c("platforms delete", "platforms.delete", { confirm: true }),
 
-  // exwave api auth (`auth serve`, `auth tokens eos` and `auth providers eos` are hand-written)
+  // exwave api auth (`auth serve`, `auth tokens` and `auth providers` are hand-written)
   c("auth settings get", "getManagedAuth"),
   c("auth settings enable", "enableManagedAuth"),
   c("auth settings update", "updateManagedAuth"),
@@ -258,6 +258,10 @@ export const HAND_WRITTEN: Record<string, string> = {
   "cli.environments.list": "exwave env list",
   getEosAuthProvider: "exwave api auth providers eos get",
   updateEosAuthProvider: "exwave api auth providers eos set",
+  getSteamAuthProvider: "exwave api auth providers steam get",
+  updateSteamAuthProvider: "exwave api auth providers steam set",
+  getMetaAuthProvider: "exwave api auth providers meta get",
+  updateMetaAuthProvider: "exwave api auth providers meta set",
   "platforms.postgresql.update": "exwave api postgres mongodb on|off",
 };
 

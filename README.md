@@ -212,7 +212,7 @@ and `functions …`) stay at the top level.
 | Service | Groups |
 | --- | --- |
 | `exwave api platforms` | list, create, setup, services, deletion, delete |
-| `exwave api auth` | `settings`, `emails`, `branding` (`logo`), `players`, `groups` (`members`), `providers` (`eos`), `tokens` (`eos`) |
+| `exwave api auth` | `settings`, `emails`, `branding` (`logo`), `players`, `groups` (`members`), `providers` (`eos`, `steam`, `meta`), `tokens` (`eos`, `steam`, `meta`) |
 | `exwave api postgres` | list, get, create, delete, url, connect, collections, `mongodb` (on, off) |
 | `exwave api functions` | get, update, overview |
 | `exwave api logs` | query, tail, usage, `labels`, `settings`, `push` |
@@ -316,6 +316,25 @@ developer API, and sends no API key. When the exchange is refused, the CLI print
 error code and what to do: `eos_not_enabled`, `invalid_token`, `id_token_expired`,
 `client_not_allowed` (shows the token's `aud`), `deployment_not_allowed` (shows `pfpid`
 and `pfdid`), `player_locked`, `rate_limited`, `eos_keys_unavailable`, `invalid_request`.
+
+### Steam and Meta Quest sign-in
+
+Both work like EOS sign-in, with one difference: Exwave checks players with a secret of
+yours, a Steam Web API key or the Meta app secret. The CLI reads it from stdin only, and
+nobody can read it back.
+
+```sh
+pbpaste | exwave api auth providers steam set --enabled --app-id 480 --key-kind publisher --key-stdin
+pbpaste | exwave api auth providers meta set --enabled --secret-for <app_id>
+```
+
+`--key-kind` is `publisher` for a key created in Steamworks and `personal` for one from
+steamcommunity.com/dev/apikey. To check the setup, send a proof from your game:
+
+```sh
+exwave api auth tokens steam --app-id 480 --ticket <hex>      # GetAuthTicketForWebApi("exwave")
+exwave api auth tokens meta --app-id <app_id> --user-id <user_id> --nonce <proof>
+```
 
 ### Exit codes
 

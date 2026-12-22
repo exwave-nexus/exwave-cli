@@ -37,7 +37,8 @@ EXWAVE_API_KEY=exn_invalid expect_code 3 bad-key "$bin" api platforms list
 grep -q "401" "$work/bad-key.txt" || fail "a bad key did not get a 401 from Exwave"
 
 # Reads the OS keychain through the embedded native module: an entry like the one exwave
-# login writes, with no organization in it, put there by another program.
+# login writes, with no organization in it, put there by another program. CI machines only:
+# it replaces, then deletes, the login stored on the machine.
 if [ "${TEST_KEYCHAIN:-}" = 1 ]; then
   account="nexus.exwave.net/login"
   login='{"user":{"id":"u1","email":"keychain-test@example.com"},"organizations":[]}'
@@ -48,11 +49,11 @@ if [ "${TEST_KEYCHAIN:-}" = 1 ]; then
       (cd "$work/npm" && node -e 'new (require("@napi-rs/keyring").Entry)("exwave-cli", process.argv[1]).setPassword(process.argv[2])' "$account" "$login")
       ;;
   esac
-  expect_code 0 keychain "$bin" whoami
-  grep -q "keychain-test@example.com, logged in from the system keychain" "$work/keychain.txt" || fail "the login in the OS keychain was not read"
-  "$bin" logout
-  expect_code 0 after-logout "$bin" whoami
-  grep -q "Not logged in" "$work/after-logout.txt" || fail "logout left the login in the keychain"
+  # Logout names the login it found, then deletes it.
+  expect_code 0 keychain "$bin" logout
+  grep -q "Logged out keychain-test@example.com" "$work/keychain.txt" || fail "the login in the OS keychain was not read"
+  "$bin" logout >"$work/again.txt" 2>&1 || true
+  if grep -q "keychain-test@example.com" "$work/again.txt"; then fail "logout left the login in the keychain"; fi
 fi
 
 echo "OK: exwave $version"

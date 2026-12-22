@@ -187,9 +187,20 @@ describe("exwave server deploy", () => {
     expect(pushed).toHaveLength(1);
   });
 
-  it("stops when the registry is not ready", async () => {
-    const { ctx } = setup({ registry: { host: "registry.test", project: null } });
-    await expect(server(ctx, ["deploy"], { yes: true })).rejects.toThrow(/image registry is not ready yet/);
+  it("asks for the organization's first image credential, which creates its registry", async () => {
+    const none = { host: "registry.test", project: null };
+    const ci = setup({ registry: none });
+    await expect(server(ci.ctx, ["deploy"], { yes: true })).rejects.toThrow(/no image credential yet.* Create one at https:\/\/nexus\.test\/app\/org\/studio\/image-credentials/);
+    const opts: Parameters<typeof setup>[0] = { registry: none, signedIn: false, over: { prompt: scriptedPrompt([], [true]) } };
+    const { ctx, lines, pushed } = setup(opts);
+    // The registry appears a moment after Docker signs in.
+    ctx.sleep = async () => {
+      opts!.registry = REGISTRY;
+    };
+    await server(ctx, ["deploy"], { tag: "v1", yes: true });
+    expect(ctx.opened).toEqual(["https://nexus.test/app/org/studio/image-credentials"]);
+    expect(lines().filter((l) => l.startsWith("login"))).toEqual(["login registry.test"]);
+    expect(pushed).toEqual(["registry.test/studio-1/sky-forge:v1"]);
   });
 });
 

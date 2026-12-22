@@ -301,8 +301,7 @@ export async function prepareServerDeploy(ctx: Context, flags: ServerFlags): Pro
     throw new CliError(`There is no local image ${flags.image}. docker images lists them.`, EXIT.notFound);
   }
 
-  const { registry } = await client.json<{ registry?: { host: string; project: string | null } }>("platforms.images.list", { path, query: { limit: "1" } }, "Reading the image registry");
-  if (!registry?.project) throw new CliError("Your organization's image registry is not ready yet. Try again in a minute.", EXIT.unavailable);
+  const registry = await findRegistry(ctx, client, config, run);
 
   const name = flags.fleet ?? config.project?.envs?.[config.envName ?? ""]?.server?.fleet ?? config.project?.server?.fleet ?? DEFAULT_FLEET;
   const fleets = await client.all<Fleet>("platforms.fleets.list", { path }, "Listing fleets");
@@ -412,6 +411,41 @@ async function exposedPorts(run: Run, image: string): Promise<Port[]> {
   return parsePorts(ports.join(","));
 }
 
+interface Registry {
+  host: string;
+  project: string;
+}
+
+/** The organization's registry. It is created with the organization's first image credential, so without one this asks for it. */
+async function findRegistry(ctx: Context, client: ApiClient, config: Config, run: Run): Promise<Registry> {
+  const read = async () => {
+    const { registry } = await client.json<{ registry?: { host: string; project: string | null } }>("platforms.images.list", { path: { platform: config.platform! }, query: { limit: "1" } }, "Reading the image registry");
+    if (!registry) throw new CliError("Exwave did not name the image registry. Try again later.", EXIT.unavailable);
+    return registry;
+  };
+  const ready = (r: { host: string; project: string | null }): r is Registry => r.project !== null;
+  let registry = await read();
+  if (ready(registry)) return registry;
+  const url = await credentialsUrl(ctx, config);
+  const why = "Your organization has no image credential yet, and pushing an image needs one.";
+  if (!ctx.prompt) throw new CliError(`${why} Create one at ${url}, then try again.`, EXIT.auth);
+  if (!(await ctx.prompt.confirm(`${why} Open Nexus to create one, then sign in here?`, true))) throw new CliError(`Create one at ${url}, then try again.`, EXIT.auth);
+  await signIn(ctx, run, registry.host, url);
+  for (let i = 0; i < 15; i++) {
+    registry = await read();
+    if (ready(registry)) return registry;
+    await ctx.sleep(2000);
+  }
+  throw new CliError("Your organization's image registry is still being created. Try again in a minute.", EXIT.unavailable);
+}
+
+/** Opens the page that creates image credentials, then lets Docker ask for one. */
+async function signIn(ctx: Context, run: Run, host: string, url: string): Promise<void> {
+  ctx.openUrl(url);
+  ui(ctx.out).line(url);
+  if ((await run(["login", host], { mode: "terminal" })).code !== 0) throw new CliError(`Docker did not sign in to ${host}. Run docker login ${host}, then try again.`, EXIT.auth);
+}
+
 const NOT_SIGNED_IN = /unauthorized|authentication required|no basic auth|denied|not authorized|insufficient_scope/i;
 
 /** Tags and pushes the image, signing Docker in to the registry when needed. Returns the pushed digest. */
@@ -434,9 +468,7 @@ async function pushImage(ctx: Context, config: Config, run: Run, local: string, 
     }
     u.warn(`Docker is not signed in to ${host} with a credential that can push here.`);
     if (!(await ctx.prompt.confirm("Open Nexus to create an image credential, then sign in here?", true))) throw new CliError(`Create one at ${url}, run docker login ${host}, then try again.`, EXIT.auth);
-    ctx.openUrl(url);
-    u.line(url);
-    if ((await run(["login", host], { mode: "terminal" })).code !== 0) throw new CliError(`Docker did not sign in to ${host}. Run docker login ${host}, then try again.`, EXIT.auth);
+    await signIn(ctx, run, host, url);
     pushed = await run(["push", reference], { mode: "show" });
   }
   if (pushed.code !== 0) throw new CliError(`Pushing the image failed (docker push exited with ${pushed.code}). Its output is above.`);

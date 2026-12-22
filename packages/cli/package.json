@@ -1,6 +1,6 @@
 {
   "name": "@exwave-nexus/cli",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "The exwave command line: everything in Nexus through the Exwave developer API, plus environments and Exwave Functions.",
   "license": "MIT",
   "repository": {

@@ -24,6 +24,7 @@ export const AREAS: { name: string; title: string }[] = [
   { name: "assets", title: "Asset Storage: files, rules, usage" },
   { name: "game-servers", title: "Game Servers: fleets, rollouts, instances, images, shards" },
   { name: "byos", title: "Bring your own servers: servers and enrollments" },
+  { name: "exports", title: "Data exports: a copy of a platform's databases and files" },
   { name: "billing", title: "Billing: plan, credits, invoices" },
   { name: "env", title: "Environments" },
   { name: "org", title: "Your organization" },
@@ -83,7 +84,7 @@ export const COMMANDS: CommandEntry[] = [
   c("platforms deletion", "platforms.deletion.inspect"),
   c("platforms delete", "platforms.delete", { confirm: true }),
 
-  // exwave api auth (`auth serve`, `auth tokens eos` and `auth providers eos` are hand-written)
+  // exwave api auth (`auth serve`, `auth tokens` and `auth providers` are hand-written)
   c("auth settings get", "getManagedAuth"),
   c("auth settings enable", "enableManagedAuth"),
   c("auth settings update", "updateManagedAuth"),
@@ -195,6 +196,12 @@ export const COMMANDS: CommandEntry[] = [
   c("byos ssh-enrollments target", "platforms.servers.ssh_enrollments.target.set"),
   c("byos ssh-enrollments consent", "platforms.servers.ssh_enrollments.consent"),
 
+  // exwave api exports
+  c("exports list", "list_exports"),
+  c("exports create", "create_export"),
+  c("exports get", "get_export"),
+  c("exports cancel", "cancel_export"),
+
   // exwave api billing
   c("billing get", "platforms.billing.get"),
   c("billing credits", "platforms.billing.credits.get"),
@@ -258,6 +265,10 @@ export const HAND_WRITTEN: Record<string, string> = {
   "cli.environments.list": "exwave env list",
   getEosAuthProvider: "exwave api auth providers eos get",
   updateEosAuthProvider: "exwave api auth providers eos set",
+  getSteamAuthProvider: "exwave api auth providers steam get",
+  updateSteamAuthProvider: "exwave api auth providers steam set",
+  getMetaAuthProvider: "exwave api auth providers meta get",
+  updateMetaAuthProvider: "exwave api auth providers meta set",
   "platforms.postgresql.update": "exwave api postgres mongodb on|off",
 };
 

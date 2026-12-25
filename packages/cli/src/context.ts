@@ -57,6 +57,8 @@ export interface Context {
   nexusUrl: string;
   nexusAuthUrl: string;
   authOrigin: string;
+  /** Everything on standard input, for secrets kept out of the command line. Tests replace it. */
+  readStdin?(): string;
   /** Runs a program in this terminal (psql, mongosh) and returns its exit code. Tests replace it. */
   run?(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<number>;
   /** Runs Docker (see docker.ts). Tests replace it. */
@@ -106,6 +108,7 @@ export function systemContext(cwd: string, env: NodeJS.ProcessEnv, out: Output =
     out,
     fetch: (input, init) => fetch(input, init),
     store: systemCredentialStore(env, u.nexusUrl, out),
+    readStdin: () => readFileSync(0, "utf8"),
     prompt: interactive ? clackPrompt(out.unicode ? UNICODE : ASCII, out.color) : undefined,
     openUrl: openInBrowser,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),

@@ -3,7 +3,18 @@ import { EXIT, UsageError } from "../errors.js";
 import { areaHelp, findCommand, isGroup, runCommand } from "./api.js";
 import { eosProvider } from "./eos-provider.js";
 import { eosToken } from "./eos-token.js";
+import { metaProvider, steamProvider } from "./external-provider.js";
+import { metaToken, steamToken } from "./external-token.js";
 import { postgresConnect, postgresMongodb } from "./postgres.js";
+
+const SIGN_IN_COMMANDS: Record<string, (ctx: Context, argv: string[]) => Promise<number>> = {
+  "tokens eos": eosToken,
+  "tokens steam": steamToken,
+  "tokens meta": metaToken,
+  "providers eos": eosProvider,
+  "providers steam": steamProvider,
+  "providers meta": metaProvider,
+};
 
 /**
  * `exwave api <service> [<group>…] <command> …`: one command per developer API operation,
@@ -11,10 +22,12 @@ import { postgresConnect, postgresMongodb } from "./postgres.js";
  */
 export async function runArea(ctx: Context, words: string[]): Promise<number> {
   const [area] = words;
-  // Hand-written: Exwave Auth's player endpoint (not a developer API operation), and the
-  // EOS settings, whose set merges flags into the current setting.
-  if (area === "auth" && words[1] === "tokens" && words[2] === "eos") return await eosToken(ctx, words.slice(3));
-  if (area === "auth" && words[1] === "providers" && words[2] === "eos") return await eosProvider(ctx, words.slice(3));
+  // Hand-written: Exwave Auth's player endpoints (not developer API operations), and the
+  // sign-in providers' settings, whose set merges flags into the current setting.
+  if (area === "auth" && words.length > 2) {
+    const command = SIGN_IN_COMMANDS[`${words[1]} ${words[2]}`];
+    if (command) return await command(ctx, words.slice(3));
+  }
   // Hand-written: psql or mongosh in this terminal, and MongoDB compatible with its restart prompt.
   if (area === "postgres" && words[1] === "connect") return await postgresConnect(ctx, words.slice(2));
   if (area === "postgres" && words[1] === "mongodb") return await postgresMongodb(ctx, words.slice(2));

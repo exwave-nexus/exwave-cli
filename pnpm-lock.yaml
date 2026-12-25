@@ -39,7 +39,7 @@ importers:
   packages/exwave:
     dependencies:
       '@exwave-nexus/cli':
-        specifier: workspace:0.8.0
+        specifier: workspace:0.9.0
         version: link:../cli
 
   packages/functions:

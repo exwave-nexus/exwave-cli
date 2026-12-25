@@ -523,13 +523,21 @@ const HAND_HELP: Record<string, [string, string][]> = {
   "auth providers": [
     ["auth providers eos get", "Epic Online Services sign-in settings"],
     ["auth providers eos set [--enabled|--disabled] [flags]", "Change them: --product-id, --client-id…, --deployment-id…"],
+    ["auth providers steam get", "Steam sign-in settings"],
+    ["auth providers steam set [--enabled|--disabled] [flags]", "Change them: --app-id…, --key-kind, --key-stdin"],
+    ["auth providers meta get", "Meta Quest sign-in settings"],
+    ["auth providers meta set [--enabled|--disabled] [flags]", "Change them: --secret-for, --app-id…"],
   ],
   postgres: [
     ["postgres connect <database_id> [--role app|read_only|owner] [--mongodb] [--print]", "Open psql (or mongosh with --mongodb), else print the URL"],
     ["postgres mongodb on <database_id> [--yes]", "Turn MongoDB compatible on (restarts the database once)"],
     ["postgres mongodb off <database_id> [--yes]", "Turn it off; the database must have no collections"],
   ],
-  "auth tokens": [["auth tokens eos --id-token <jwt|->", "Exchange an EOS Connect ID token for a player access token, as a game does"]],
+  "auth tokens": [
+    ["auth tokens eos --id-token <jwt|->", "Exchange an EOS Connect ID token for a player access token, as a game does"],
+    ["auth tokens steam --app-id <id> --ticket <hex|->", "The same with a Steam ticket"],
+    ["auth tokens meta --app-id <id> --user-id <id> --nonce <nonce|->", "The same with a Meta user proof"],
+  ],
 };
 
 /** The commands under `prefix` (one or more words), with or without deeper words. */

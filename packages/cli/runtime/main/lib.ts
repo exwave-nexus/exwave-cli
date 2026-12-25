@@ -5,7 +5,7 @@
 export const PAT_ISSUER = "exwave-auth";
 export const PAT_AUDIENCE = "exwave-player-services";
 /** Sign-in methods a player access token's subject may name (`<method>:<platform>:<id>`). */
-export const PLAYER_METHODS = ["trusted", "dev", "managed", "anonymous", "eos"];
+export const PLAYER_METHODS = ["trusted", "dev", "managed", "anonymous", "eos", "steam", "meta"];
 export const NAME = /^[a-z][a-z0-9-]{0,62}$/;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

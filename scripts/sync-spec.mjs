@@ -14,6 +14,13 @@ import { fileURLToPath } from "node:url";
 
 const DEFAULT_SOURCE = "https://www.exwave.net/docs/api/openapi.json";
 const METHODS = ["get", "post", "put", "patch", "delete"];
+// For operations whose spec has no summary yet.
+const SUMMARIES = {
+  list_exports: "List a platform's data exports",
+  create_export: "Start a data export of databases and files",
+  get_export: "Get a data export and its download link",
+  cancel_export: "Cancel a data export",
+};
 const here = dirname(fileURLToPath(import.meta.url));
 const target = join(here, "..", "packages", "cli", "src", "generated", "operations.ts");
 
@@ -110,7 +117,7 @@ for (const [path, item] of Object.entries(spec.paths ?? {})) {
       id: op.operationId,
       method: method.toUpperCase(),
       path,
-      summary: oneLine(op.summary ?? op.description, 120),
+      summary: oneLine(op.summary ?? op.description ?? SUMMARIES[op.operationId], 120),
       deprecated: op.deprecated || undefined,
       pathParams: byIn("path").map((p) => ({ name: p.name, description: p.description })),
       query: byIn("query"),

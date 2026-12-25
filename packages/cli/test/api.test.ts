@@ -293,7 +293,7 @@ describe("command tree", () => {
   });
 
   it("gives every command a service first, and no command the words of a group", () => {
-    const services = new Set(["platforms", "auth", "postgres", "functions", "logs", "assets", "game-servers", "byos", "billing", "env", "org", "me"]);
+    const services = new Set(["platforms", "auth", "postgres", "functions", "logs", "assets", "game-servers", "byos", "exports", "billing", "env", "org", "me"]);
     const names = COMMANDS.map((c) => c.words.join(" "));
     for (const c of COMMANDS) expect(services).toContain(c.words[0]);
     for (const n of names) expect(names.some((m) => m.startsWith(`${n} `))).toBe(false);

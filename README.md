@@ -219,6 +219,7 @@ and `functions …`) stay at the top level.
 | `exwave api assets` | `files`, `uploads`, `storage`, `rules`, usage |
 | `exwave api game-servers` | `fleets` (`rollouts`), `instances`, `images`, `shards` |
 | `exwave api byos` | `servers`, `enrollments`, `ssh-enrollments`, runtime, update-window |
+| `exwave api exports` | list, create, get, cancel |
 | `exwave api billing` | get, credits, `invoices`, `plan`, `overage-cap`, portal, setup |
 | `exwave api env` | get, create, update, delete, resolve |
 | `exwave api org` | `business-details`, `cli-logins`, `default-env`, deletion, delete |

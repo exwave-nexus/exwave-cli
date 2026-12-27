@@ -67,15 +67,15 @@ export function clackPrompt(s: Symbols, color: boolean): Prompt {
     async text(question, opts: TextOptions = {}) {
       const p = new TextPrompt({
         ...io,
-        placeholder: opts.placeholder,
-        defaultValue: opts.initial,
+        placeholder: opts.suggestion ?? opts.placeholder,
+        defaultValue: opts.suggestion ?? opts.initial,
         initialUserInput: opts.initial,
-        validate: opts.validate ? (v) => opts.validate!(v ?? "") : undefined,
+        validate: opts.validate ? (v) => opts.validate!(v || (opts.suggestion ?? "")) : undefined,
         render() {
           const head = header(this.state, question);
           if (this.state === "submit") return `${head} ${c.dim(this.value ?? "")}\n`;
           if (this.state === "cancel") return `${head}\n`;
-          const shown = this.userInput ? this.userInputWithCursor : c.dim(opts.placeholder ?? "");
+          const shown = this.userInput ? this.userInputWithCursor : c.dim(opts.suggestion ?? opts.placeholder ?? "");
           const lines = [head, `${c.cyan(s.bar)}  ${shown}`];
           if (this.state === "error") lines.push(`${c.yellow(s.barEnd)}  ${c.yellow(String(this.error))}`);
           else lines.push(c.cyan(s.barEnd));

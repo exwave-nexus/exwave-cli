@@ -244,7 +244,7 @@ export const COMMANDS: CommandEntry[] = [
  * `undefined` is the area alone (`exwave env` lists envs).
  */
 export const HAND_SUBCOMMANDS: Record<string, (string | undefined)[]> = {
-  functions: ["new", "serve", "deploy", "list", "ls", "deployments", "rollback", "delete", "secrets", "logs"],
+  functions: ["new", "serve", "deploy", "list", "ls", "deployments", "rollback", "delete", "secrets", "logs", "ci"],
   env: [undefined, "list", "ls", "show", "write"],
   auth: ["serve"],
   assets: ["push", "publish", "pull", "ls", "list"],

@@ -21,6 +21,8 @@ export interface Choice {
 export interface TextOptions {
   placeholder?: string;
   initial?: string;
+  /** Shown dimmed: Enter accepts it, and typing replaces it. */
+  suggestion?: string;
   /** Returns an error message, or undefined when the value is fine. */
   validate?(value: string): string | undefined;
 }

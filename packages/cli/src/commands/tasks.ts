@@ -8,6 +8,7 @@ import { printJson } from "../output.js";
 import { ui } from "../ui/print.js";
 import { deployAssets } from "./assets.js";
 import { listLocalFunctions } from "./bundle.js";
+import { suggestCi } from "./functions-ci.js";
 import { deploy as deployFunctions, type DeployOptions } from "./deploy.js";
 import { postgresConnect } from "./postgres.js";
 import { prepareServerDeploy, type ServerDeployment } from "./server.js";
@@ -71,6 +72,7 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
     if (gather) results.server = JSON.parse(serverLines.join("\n"));
   }
   if (gather) printJson(ctx.out, results);
+  if (wanted.includes("functions")) await suggestCi(ctx, config);
 }
 
 export interface GameLogsFlags extends TaskFlags {

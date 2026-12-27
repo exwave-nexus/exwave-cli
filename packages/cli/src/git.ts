@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 
-function git(cwd: string, args: string[]): string | undefined {
+/** What a git command prints, or undefined when it fails (or Git is missing). */
+export function git(cwd: string, args: string[]): string | undefined {
   try {
     return execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
   } catch {

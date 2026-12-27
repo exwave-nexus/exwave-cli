@@ -186,7 +186,7 @@ export function scriptedPrompt(
     },
     async text(question, opts) {
       asked.push(question);
-      const value = texts.shift() ?? opts?.initial ?? "";
+      const value = texts.shift() ?? opts?.suggestion ?? opts?.initial ?? "";
       const error = opts?.validate?.(value);
       if (error) throw new Error(`scripted answer "${value}" to "${question}" is invalid: ${error}`);
       return value;

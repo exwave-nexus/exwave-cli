@@ -9,7 +9,7 @@ calling player already verified).
 | Path | Published as | What it is |
 | --- | --- | --- |
 | `packages/functions` | `@exwave-nexus/functions` | `defineFunction`, `ctx` (`player`, `log`, `env`, ids), `json`, `HttpError`, and `database()` from `@exwave-nexus/functions/db` |
-| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | Task commands (`exwave init / status / deploy / logs / db`, `exwave assets push / publish / pull / ls`, `exwave server init / build / deploy`), `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`) |
+| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | Task commands (`exwave init / status / deploy / logs / db`, `exwave assets push / publish / pull / ls`, `exwave server init / build / deploy`), `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs / ci`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`) |
 | `templates/starter` | bundled in the CLI | What `exwave functions new` creates in an empty folder |
 
 ## Install
@@ -390,6 +390,28 @@ worker that mirrors the production headers and limits:
 - `EXWAVE_PLATFORM_ID` is the env's platform, and `EXWAVE_DATABASE_URL` the env's
   PostgreSQL reference for it (the `app` role when there are several). `.env.local`
   still provides function secrets and can set `EXWAVE_DATABASE_URL` itself.
+
+### Deploy on every push to GitHub
+
+```sh
+exwave functions ci setup      # asks a few questions, with a suggestion for each (--yes accepts them)
+exwave functions ci status     # the repository, the branch and the last deploy
+exwave functions ci resume     # start automatic deploys again after a rollback
+exwave functions ci remove     # delete the rule and the workflow file
+```
+
+`setup` does two things. It saves a rule in Exwave: this repository and this branch can update
+the game's functions. And it writes `.github/workflows/exwave-<game>.yml`, which you commit.
+There is no key to put on GitHub: GitHub signs a message that says where the deploy comes from,
+and Exwave compares it with the rule. Every person who can push to the branch can change the
+functions.
+
+The workflow starts only when a listed file changes: the functions, `package.json` and the lock
+file, the folders given with `--shared`, and the workflow file itself. Run `setup` again to change
+an answer. It asks before it replaces a file you edited (`--force` without a terminal). One game
+has one branch: for a test game, run `exwave functions ci setup --branch dev --game <slug>`.
+
+A rollback pauses automatic deploys, so that the next push does not bring the bug back.
 
 ## Contracts
 

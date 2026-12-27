@@ -5,6 +5,7 @@ import { areaHelp, isArea, isGroup, NOT_YET, runApi } from "./commands/api.js";
 import { runArea } from "./commands/api-area.js";
 import { HAND_SUBCOMMANDS } from "./commands-table.js";
 import { assets, ASSETS_HELP } from "./commands/assets.js";
+import { CI_HELP, functionsCi } from "./commands/functions-ci.js";
 import { deploy } from "./commands/deploy.js";
 import { envList, envShow, envWrite, runWithEnv, use } from "./commands/env.js";
 import { logs } from "./commands/logs.js";
@@ -108,6 +109,7 @@ const TOP_HELP: Record<string, string> = {
   functions secrets list                                         List secret names
   functions secrets set KEY=VALUE… [--env-file <file>]           Set secrets
   functions secrets unset KEY…                                   Remove secrets
+  functions ci setup | status | resume | remove                  Deploy on every push to GitHub (exwave functions ci --help)
 
 More, one command per API operation: exwave api functions --help`,
   env: `exwave env: Environments
@@ -198,6 +200,11 @@ function parse(argv: string[]) {
       dockerfile: { type: "string" },
       role: { type: "string" },
       mongodb: { type: "boolean" },
+      branch: { type: "string" },
+      directory: { type: "string" },
+      install: { type: "string" },
+      shared: { type: "string", multiple: true },
+      repository: { type: "string" },
       create: { type: "boolean" },
       force: { type: "boolean" },
       "no-activate": { type: "boolean" },
@@ -323,7 +330,8 @@ export async function main(
     return EXIT.ok;
   }
   if (v.help || p.length === 0) {
-    output.out(TOP_HELP[p[0] ?? ""] ?? HELP);
+    if (area === "functions" && p[1] === "ci") output.out(CI_HELP);
+    else output.out(TOP_HELP[p[0] ?? ""] ?? HELP);
     return EXIT.ok;
   }
   const envFlags = { env: v.env, org: v.org };
@@ -456,6 +464,21 @@ async function functions(
   v: ReturnType<typeof parse>["values"],
   envFlags: { env?: string; org?: string },
 ): Promise<number> {
+  if (command === "ci") {
+    return await functionsCi(ctx, args, {
+      platform: v.platform,
+      ...envFlags,
+      branch: v.branch,
+      folder: v.folder,
+      directory: v.directory,
+      install: v.install,
+      build: v.build,
+      shared: v.shared,
+      repository: v.repository,
+      yes: v.yes,
+      force: v.force,
+    });
+  }
   const { out, env } = ctx;
   const config = loadConfig(ctx.cwd, env, { platform: v.platform });
   const need = (what: string) => {

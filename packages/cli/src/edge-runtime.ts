@@ -37,9 +37,20 @@ export function edgeRuntimeCommand(
   return { command: "docker", args: docker };
 }
 
-export function run(runner: Runner, options: SpawnOptions = {}): Promise<number> {
+/** Like `run`, but keeps what the program prints instead of showing it. */
+export async function capture(runner: Runner, options: SpawnOptions = {}): Promise<{ code: number; output: string }> {
+  const chunks: Buffer[] = [];
+  const code = await run(runner, { ...options, stdio: ["ignore", "pipe", "pipe"] }, (chunk) => chunks.push(chunk));
+  return { code, output: Buffer.concat(chunks).toString("utf8") };
+}
+
+export function run(runner: Runner, options: SpawnOptions = {}, onOutput?: (chunk: Buffer) => void): Promise<number> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(runner.command, runner.args, { stdio: "inherit", ...options });
+    if (onOutput) {
+      child.stdout?.on("data", onOutput);
+      child.stderr?.on("data", onOutput);
+    }
     child.on("error", (err: NodeJS.ErrnoException) => {
       if (err.code === "ENOENT") {
         reject(
@@ -51,6 +62,7 @@ export function run(runner: Runner, options: SpawnOptions = {}): Promise<number>
         );
       } else reject(err);
     });
-    child.on("exit", (code, signal) => resolvePromise(code ?? (signal ? 130 : 1)));
+    // "close" waits for the last output, "exit" does not.
+    child.on(onOutput ? "close" : "exit", (code, signal) => resolvePromise(code ?? (signal ? 130 : 1)));
   });
 }

@@ -370,6 +370,20 @@ exwave functions logs grant-reward --follow
 exwave functions rollback grant-reward # previous version
 ```
 
+`deploy` builds every function before it sends the first one, so a build that fails changes
+nothing. It does not send a function whose live version is the same, and it warns about a
+function that is live but no longer in the folder (it never deletes one). `--folder <path>`
+chooses the functions folder.
+
+In a GitHub Actions job without `EXWAVE_API_KEY`, `deploy` signs in with the token that GitHub
+makes for the job (`permissions: id-token: write`), and `--game` takes the game's ID. The
+workflow of [exwave-nexus/deploy](https://github.com/exwave-nexus/deploy) does this.
+
+Import packages with their version: `npm:zod@3.24.1`. A `package.json` also works, but
+edge-runtime then packs all of `node_modules` in each function. When that is over the 20 MiB
+limit, or when `package.json` does not list a package, `deploy` builds the function without
+`package.json`, as `serve` does.
+
 The game comes from `--game`, `EXWAVE_GAME`, `game` in `exwave.toml`
 (optional; a slug or UUID), then the selected env's functions URL references. The key
 comes from `EXWAVE_API_KEY` (functions: write, logs: read), then your `exwave login`

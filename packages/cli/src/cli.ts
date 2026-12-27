@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { login, logout, whoami } from "./commands/account.js";
 import { authServe } from "./commands/auth-serve.js";
@@ -100,7 +101,9 @@ const TOP_HELP: Record<string, string> = {
 
   functions new <name>                                           Create functions/<name>/index.ts (and the project, if needed)
   functions serve [--port 9000] [--env-file .env.local] [--player <id>]  Run every function locally on the same runtime as Exwave
-  functions deploy [name…] [--no-activate] [--source-version <text>]     Bundle and deploy (all functions when no name is given)
+  functions deploy [name…] [--folder <path>] [--no-activate] [--source-version <text>]
+                                                                 Bundle and deploy (all functions when no name is given); functions
+                                                                 that did not change are not sent again
   functions list                                                 List deployed functions
   functions deployments <name>                                   List a function's versions
   functions rollback <name> [version|id]                         Make an earlier version live (the previous one by default)
@@ -501,8 +504,9 @@ async function functions(
         ...envFlags,
       });
     case "deploy":
+      if (v.folder) config.functionsDir = resolve(ctx.cwd, v.folder);
       await remote();
-      await deploy(config, args, env, out, { activate: !v["no-activate"], sourceVersion: v["source-version"] });
+      await deploy(config, args, env, out, { activate: !v["no-activate"], sourceVersion: v["source-version"], fetchImpl: ctx.fetch });
       return 0;
     case "list":
     case "ls":

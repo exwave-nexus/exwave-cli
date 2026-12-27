@@ -31,6 +31,10 @@ export async function errorFromResponse(res: Response, what: string): Promise<Cl
         ? " The API key's organization does not own this platform."
         : code === "mongodb_not_enabled"
           ? " Turn it on with: exwave api postgres mongodb on <database_id>"
+          : code === "github_not_connected"
+          ? " Connect this repository first: exwave functions ci setup"
+          : code === "github_deploys_paused"
+          ? " Automatic deploys are paused since a rollback. To start them again: exwave functions ci resume"
           : retry
           ? ` Retry in ${retry} s.`
           : "";

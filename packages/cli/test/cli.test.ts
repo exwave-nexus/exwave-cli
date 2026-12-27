@@ -84,9 +84,8 @@ describe("functions deploy", () => {
       fetchImpl: fetch,
       bundler: async (_c, name) => ({ name, path: "", bytes, digest: digestOf(bytes) }),
     });
-    expect(calls).toHaveLength(1);
-    const c = calls[0]!;
-    expect(c.method).toBe("POST");
+    expect(calls.map((x) => x.method)).toEqual(["GET", "POST"]);
+    const c = calls[1]!;
     expect(c.url).toBe(`https://api.exwave.net/v1/platforms/${PLATFORM}/functions/hello/deployments`);
     expect(c.headers.authorization).toBe("Bearer exn_test");
     expect(c.headers["content-type"]).toBe("application/octet-stream");

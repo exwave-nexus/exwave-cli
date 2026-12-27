@@ -25,7 +25,7 @@ describe("exwave deploy", () => {
     const ctx = game(`game = "${P1}"\n[functions]\nfolder = "functions"\n`, ["a", "b"]);
     const { fetch, calls } = fakeFetch(() => Response.json({ id: "d", version: 1, digest: digestOf(bytes), active: true }, { status: 201 }));
     await deployTask(ctx, [], { sourceVersion: "v1" }, { bundler, fetchImpl: fetch });
-    expect(calls.map((c) => c.url)).toEqual([`https://api.exwave.net/v1/platforms/${P1}/functions/a/deployments`, `https://api.exwave.net/v1/platforms/${P1}/functions/b/deployments`]);
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.url)).toEqual([`https://api.exwave.net/v1/platforms/${P1}/functions/a/deployments`, `https://api.exwave.net/v1/platforms/${P1}/functions/b/deployments`]);
     expect(ctx.out.errors.join("\n")).toMatch(new RegExp(`\\* Deploying to ${P1}`));
     expect(ctx.out.lines.join("\n")).toMatch(/a: version 1 live/);
   });

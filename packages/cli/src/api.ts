@@ -40,8 +40,9 @@ export class FunctionsApi {
     apiKey: string,
     private readonly platform: string,
     fetchImpl: Fetch = fetch,
+    onUnauthorized?: string,
   ) {
-    this.client = new ApiClient(baseUrl, apiKey, fetchImpl);
+    this.client = new ApiClient(baseUrl, apiKey, fetchImpl, onUnauthorized);
   }
 
   listFunctions(): Promise<FunctionSummary[]> {

@@ -25,6 +25,8 @@ export interface Bundle {
   path: string;
   bytes: Uint8Array;
   digest: string;
+  /** Why the function was built without its package.json, when it was. */
+  withoutPackageJson?: string;
 }
 
 /** The folder Docker must see: the repository, or the closest folder with both the project and the functions. */
@@ -60,7 +62,7 @@ const mib = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MiB`;
  * development tools. In these two cases the function is built again without package.json, as
  * `exwave functions serve` runs it: each `npm:` import then gets the version written in it.
  */
-export async function bundleFunction(config: Config, name: string, env: NodeJS.ProcessEnv, note: (line: string) => void = () => {}): Promise<Bundle> {
+export async function bundleFunction(config: Config, name: string, env: NodeJS.ProcessEnv): Promise<Bundle> {
   assertFunctionName(name);
   const entry = join(config.functionsDir, name, "index.ts");
   if (!existsSync(entry)) throw new CliError(`No ${relative(config.root, entry)}. Create it with: exwave functions new ${name}`);
@@ -87,14 +89,11 @@ export async function bundleFunction(config: Config, name: string, env: NodeJS.P
   const notListed = first.code !== 0 && first.output.includes("Could not find a matching package");
   const tooBig = first.size > MAX_BUNDLE_BYTES;
   const packageJson = notListed || tooBig ? packageJsonFor(dirname(entry)) : undefined;
+  let withoutPackageJson: string | undefined;
   if (packageJson) {
     last = await build({ DENO_NO_PACKAGE_JSON: "1" });
     if (last.code === 0 && last.size <= MAX_BUNDLE_BYTES) {
-      const file = relative(config.root, packageJson) || "package.json";
-      note(
-        `${name}: built without ${file}, because ${notListed ? "it does not list a package that the function imports" : `node_modules makes the function ${mib(first.size)}`}. ` +
-          'Each package has the version written in its import, for example "npm:zod@3.24.1".',
-      );
+      withoutPackageJson = notListed ? "it does not list a package that they import" : "with all of node_modules they are over the 20 MiB limit";
     }
   }
   if (last.code !== 0) {
@@ -109,5 +108,5 @@ export async function bundleFunction(config: Config, name: string, env: NodeJS.P
   }
   const bytes = new Uint8Array(readFileSync(output));
   if (bytes.byteLength > MAX_BUNDLE_BYTES) throw new CliError(`${name}'s bundle is ${mib(bytes.byteLength)}; the limit is 20 MiB.`);
-  return { name, path: output, bytes, digest: digestOf(bytes) };
+  return { name, path: output, bytes, digest: digestOf(bytes), withoutPackageJson };
 }

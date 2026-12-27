@@ -74,6 +74,13 @@ describe("functions deploy: what is sent", () => {
     expect(uploads(calls)).toEqual([]);
   });
 
+  it("deploys the first function of a game", async () => {
+    const dir = withFunctions(["a"]);
+    const { fetch, calls } = services({}, (c) => (c.method === "GET" ? apiError(404, "functions_not_enabled") : undefined));
+    await deploy(loadConfig(dir, env), [], env, capture(), { bundler, fetchImpl: fetch });
+    expect(uploads(calls)).toEqual(["a"]);
+  });
+
   it("sends everything when the key may not list functions", async () => {
     const dir = withFunctions(["a"]);
     const { fetch, calls } = services({}, (c) => (c.method === "GET" ? apiError(403, "permission_denied") : undefined));
@@ -150,11 +157,10 @@ describe.skipIf(process.platform === "win32")("bundling next to a package.json",
   it("builds without package.json when it does not list a package, or when node_modules is too big", async () => {
     const dir = withFunctions(["a"]);
     writeFileSync(join(dir, "package.json"), "{}");
-    for (const [mode, why] of [["unlisted", /does not list a package/], ["too-big", /node_modules makes the function 21\.0 MiB/]] as const) {
-      const notes: string[] = [];
-      const b = await bundleFunction(loadConfig(dir, {}), "a", { ...process.env, EXWAVE_EDGE_RUNTIME_BIN: fakeRuntime(mode) }, (l) => notes.push(l));
+    for (const [mode, why] of [["unlisted", /does not list a package/], ["too-big", /over the 20 MiB limit/]] as const) {
+      const b = await bundleFunction(loadConfig(dir, {}), "a", { ...process.env, EXWAVE_EDGE_RUNTIME_BIN: fakeRuntime(mode) });
       expect(new TextDecoder().decode(b.bytes)).toBe("small");
-      expect(notes).toEqual([expect.stringMatching(why)]);
+      expect(b.withoutPackageJson).toMatch(why);
     }
   });
 

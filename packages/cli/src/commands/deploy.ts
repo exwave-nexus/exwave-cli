@@ -13,7 +13,7 @@ export interface DeployOptions {
   activate?: boolean;
   sourceVersion?: string;
   /** Tests inject a bundler and fetch. */
-  bundler?: (config: Config, name: string, env: NodeJS.ProcessEnv, note?: (line: string) => void) => Promise<Bundle>;
+  bundler?: (config: Config, name: string, env: NodeJS.ProcessEnv) => Promise<Bundle>;
   fetchImpl?: typeof fetch;
 }
 
@@ -34,6 +34,8 @@ async function liveFunctions(api: FunctionsApi, required: boolean): Promise<Map<
   try {
     return new Map((await api.listFunctions()).map((f) => [f.name, f]));
   } catch (e) {
+    // A game's first deploy turns Functions on.
+    if (e instanceof CliError && e.apiError?.code === "functions_not_enabled") return new Map();
     // A key may be allowed to deploy but not to read: then every function is sent.
     if (!required && e instanceof CliError && e.exitCode === EXIT.forbidden) return undefined;
     throw e;
@@ -72,7 +74,12 @@ export async function deploy(config: Config, names: string[], env: NodeJS.Proces
   const bundles: Bundle[] = [];
   for (const name of targets) {
     out.err(`Bundling ${name}…`);
-    bundles.push(await bundler(config, name, env, (line) => out.err(line)));
+    bundles.push(await bundler(config, name, env));
+  }
+
+  for (const why of new Set(bundles.flatMap((b) => b.withoutPackageJson ?? []))) {
+    const which = bundles.filter((b) => b.withoutPackageJson === why).map((b) => b.name);
+    out.err(`Built without package.json, because ${why}: ${which.join(", ")}. Each package has the version written in its import, for example "npm:zod@3.24.1".`);
   }
 
   const active = (name: string) => {

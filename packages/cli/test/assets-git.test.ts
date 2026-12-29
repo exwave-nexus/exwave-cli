@@ -148,6 +148,21 @@ describe("assets in a Git repository", () => {
     expect(s.versions.at(-1)).toMatchObject({ number: 3, merged: 2, on_branch: false });
   });
 
+  it("a commit without a branch counts as main's only when main has it", async () => {
+    await shared();
+    const ci = clone();
+    git(ci.cwd, "checkout", "-q", "--detach");
+    write(ci, "Art/ci", "1");
+    await assets(ci, ["push"], {});
+    expect(s.versions.at(-1)).toMatchObject({ number: 2, on_branch: false });
+    // A pull request's merge commit is not on main.
+    git(ci.cwd, "commit", "-qam", "Merge");
+    write(ci, "Art/ci", "2");
+    await assets(ci, ["push"], {});
+    expect(s.versions.at(-1)).toMatchObject({ number: 3, on_branch: true, based_on: 2 });
+    expect(said(ci)).toMatch(/stays apart, because the main branch does not have this commit/);
+  });
+
   it("on a branch, main's version is joined to the branch's after a merge", async () => {
     const ann = await shared();
     git(ann.cwd, "checkout", "-q", "-b", "boss");

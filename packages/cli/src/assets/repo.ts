@@ -56,12 +56,17 @@ export class Repo {
     return this.try(["symbolic-ref", "--quiet", "--short", "HEAD"]);
   }
 
-  /** On a branch other than the repository's main one? A detached HEAD, as on many build machines, is not a branch. */
-  onOwnBranch(): boolean {
+  /**
+   * Is this work outside the repository's main branch? Build machines often have a commit
+   * without a branch: it is main's only when main has it, which a pull request's is not.
+   */
+  apartFromMain(): boolean {
+    const known = this.try(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])?.replace(/^origin\//, "");
+    const mains = known ? [known] : ["main", "master"];
     const branch = this.branch();
-    if (branch === undefined) return false;
-    const main = this.try(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])?.replace(/^origin\//, "");
-    return main ? branch !== main : branch !== "main" && branch !== "master";
+    if (branch !== undefined) return !mains.includes(branch);
+    const refs = mains.flatMap((m) => [`refs/remotes/origin/${m}`, `refs/heads/${m}`]);
+    return !refs.some((ref) => this.try(["merge-base", "--is-ancestor", "HEAD", ref]) !== undefined);
   }
 
   /** The object of a file in a commit. */

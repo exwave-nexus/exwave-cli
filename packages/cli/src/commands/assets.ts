@@ -164,7 +164,7 @@ async function send(ctx: Context, store: AssetStore, s: Sending, flags: AssetsFl
   state.save();
   u.ok(`Version ${called(version)} is in Exwave: ${count(version.file_count)}, ${sent.length > 0 ? `${count(sent.length)} sent (${formatBytes(total(sent))})` : "nothing new to send"}`);
   if (lock(s, version.number)) u.line(`Commit ${p.lockName}: it names the version that goes with your code.`);
-  if (version.on_branch) u.line(`This version stays on ${origin.branch ? `the Git branch ${origin.branch}` : "its Git branch"} until you merge it.`);
+  if (version.on_branch) u.line(`${origin.branch ? `This version stays on the Git branch ${origin.branch} until you merge it.` : "This version stays apart, because the main branch does not have this commit."}`);
   if (behind) u.line(`It can have changes from others that are not on this computer. Get them with ${u.c.code("exwave assets pull")}`);
   return { version, sent, origin };
 }
@@ -421,7 +421,7 @@ async function followBranch(s: Sending, store: AssetStore): Promise<void> {
   const { change } = s;
   const [ours, other] = lockedVersions(s);
   const apart = async (v: number | undefined) => v !== undefined && Boolean((await find(store, v))?.on_branch);
-  if (!s.repo.onOwnBranch()) {
+  if (!s.repo.apartFromMain()) {
     if (await apart(other)) change.merge = other;
     else if (await apart(ours)) change.merge = ours;
   } else if (ours === undefined) {

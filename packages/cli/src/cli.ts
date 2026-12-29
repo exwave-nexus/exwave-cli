@@ -41,11 +41,11 @@ Start here:
                                 Link this folder to a game: writes exwave.toml
   status                        What the game uses, and the state of each part
   deploy [functions] [assets] [server]
-                                Deploy what exwave.toml declares (asks before a server rollout)
+                                Deploy what exwave.toml declares (asks before files or servers change)
   logs [--since 1h] [--level error] [--player <id>] [--server <name>] [--fleet <name>]
                                 Follow the game's logs (--since or --no-follow: past lines)
-  assets push | publish | pull | ls
-                                Game files in versions: upload, make live, roll back, download
+  assets add | tag | push | pull | resolve | ls
+                                Big files in versions, next to your Git commits
   server init | build | deploy  Your game server: a Dockerfile, its image, and its fleet
   db open | url | connect       The game's database: tables in Nexus, connection URL, psql
   db migrations | objects       Its migrations, and its JSON objects (list, export, import)
@@ -145,11 +145,14 @@ More, one command per API operation: exwave api logs --help`,
 
   deploy                       Everything exwave.toml declares
   deploy functions             Bundle every function and make it live
-  deploy assets                Push the assets folder and publish it
+  deploy assets                Send the assets folders and make them live, with the tags and
+                               access rules of exwave.toml; says who gets what, then asks
   deploy server                Build the server image, push it and roll it out; asks first
 
-  --tag <name>                 The assets version and image tag (default: from git describe --tags)
-  --yes                        Do not ask before the server rollout
+  --tag <name>                 Server: the image tag (default: from git describe --tags)
+  --name <name>                Assets: name the version, such as 1.4
+  --undo-nexus-changes         Assets: also undo what was changed in Nexus (--yes does not)
+  --yes                        Do not ask before files go live or the server rollout
   --immediate                  Server: stop running sessions now (default: when each one ends)
   --source-version <text>      Functions: shown in Nexus next to the version (default: the git commit)
 
@@ -198,6 +201,8 @@ function parse(argv: string[]) {
       "dry-run": { type: "boolean" },
       versions: { type: "boolean" },
       tag: { type: "string" },
+      name: { type: "string" },
+      "undo-nexus-changes": { type: "boolean" },
       image: { type: "string" },
       immediate: { type: "boolean" },
       build: { type: "string" },
@@ -357,6 +362,8 @@ export async function main(
           ...envFlags,
           sourceVersion: v["source-version"],
           tag: v.tag,
+          name: v.name,
+          undoNexusChanges: v["undo-nexus-changes"],
           location: v.location,
           yes: v.yes,
           immediate: v.immediate,
@@ -366,12 +373,12 @@ export async function main(
         await assets(ctx, p.slice(1), {
           platform: v.platform,
           ...envFlags,
-          folder: v.folder,
           location: v.location,
           dryRun: v["dry-run"],
           force: v.force,
           yes: v.yes,
           versions: v.versions,
+          name: v.name,
         });
         return 0;
       case "server":

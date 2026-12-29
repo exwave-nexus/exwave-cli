@@ -7,11 +7,12 @@ import { formatLine, LogsApi, parseSince } from "../logs.js";
 import { bindRemote, findPlatform } from "../remote.js";
 import { printJson } from "../output.js";
 import { ui } from "../ui/print.js";
-import { deployAssets } from "./assets.js";
+import { type AssetsDeployment, prepareAssetsDeploy } from "./assets.js";
 import { listLocalFunctions } from "./bundle.js";
 import { dbMigrations, dbObjects, dbObjectsExport, dbObjectsImport, type DatabaseTarget } from "./db-objects.js";
 import { suggestCi } from "./functions-ci.js";
 import { deploy as deployFunctions, type DeployOptions } from "./deploy.js";
+import { init } from "./init.js";
 import { postgresConnect } from "./postgres.js";
 import { prepareServerDeploy, type ServerDeployment } from "./server.js";
 import { targetName, type TaskFlags } from "./target.js";
@@ -22,6 +23,9 @@ type Part = (typeof PARTS)[number];
 export interface DeployTaskFlags extends TaskFlags {
   sourceVersion?: string;
   tag?: string;
+  /** A name for the assets version. */
+  name?: string;
+  undoNexusChanges?: boolean;
   location?: string;
   yes?: boolean;
   immediate?: boolean;
@@ -29,19 +33,27 @@ export interface DeployTaskFlags extends TaskFlags {
 
 /**
  * `exwave deploy [functions] [assets] [server]`: deploys what exwave.toml declares, or the
- * parts named. Functions and assets go live straight away. A server rollout asks first,
- * before anything is deployed, and comes last: new servers find their functions and assets.
+ * parts named. Assets and a server rollout ask first, before anything is deployed. The
+ * server comes last: new servers find their functions and assets.
  */
 export async function deployTask(ctx: Context, parts: string[], flags: DeployTaskFlags, opts: Pick<DeployOptions, "bundler" | "fetchImpl"> = {}): Promise<void> {
   const u = ui(ctx.out);
   for (const p of parts) if (!(PARTS as readonly string[]).includes(p)) throw new UsageError(`exwave deploy takes ${PARTS.join(", ")}, or nothing for all of them; not "${p}".`);
-  const config = loadConfig(ctx.cwd, ctx.env, { platform: flags.platform, envName: flags.env });
+  if (flags.tag && parts.length === 1 && parts[0] === "assets") throw new UsageError("--tag names a server image. To name the assets version, pass --name.");
+  const load = () => loadConfig(ctx.cwd, ctx.env, { platform: flags.platform, envName: flags.env });
+  let config = load();
+  // The first upload of a new project: link it to its game here, instead of asking for another command.
+  if (!config.project && ctx.prompt && parts.includes("assets")) {
+    await init(ctx, { game: flags.platform, org: flags.org });
+    config = load();
+  }
   const project = config.project;
   const declared: Part[] = [];
   if (project?.functions || (!project && existsSync(config.functionsDir)) || listLocalFunctions(config).length > 0) declared.push("functions");
   if (project?.assets) declared.push("assets");
   if (project?.server) declared.push("server");
   const wanted = parts.length > 0 ? PARTS.filter((p) => parts.includes(p)) : declared;
+  if (flags.name !== undefined && wanted.length > 0 && !wanted.includes("assets")) throw new UsageError("--name names a version of the assets, and this deploys none.");
   if (wanted.length === 0) {
     throw new CliError(`Nothing to deploy: ${project ? `${PROJECT_FILE} declares no [functions], [assets] or [server]` : `no ${PROJECT_FILE} here (run exwave init)`}.`, EXIT.usage);
   }
@@ -65,10 +77,19 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
   }
   await bindRemote(ctx, config, flags);
   if (wanted.some((p) => p !== "server")) u.info(`Deploying to ${targetName(config)}`);
+  let files: AssetsDeployment | undefined;
+  const assetLines: string[] = [];
+  if (wanted.includes("assets")) {
+    const c = gather ? { ...ctx, out: { ...ctx.out, out: (l: string) => assetLines.push(l) } } : ctx;
+    files = await prepareAssetsDeploy(c, { platform: flags.platform, env: flags.env, org: flags.org, location: flags.location, yes: flags.yes, name: flags.name, undoNexusChanges: flags.undoNexusChanges });
+  }
   if (wanted.includes("functions")) {
     await part("functions", (c) => deployFunctions(config, [], c.env, c.out, { activate: true, sourceVersion: flags.sourceVersion, ...opts }));
   }
-  if (wanted.includes("assets")) await part("assets", (c) => deployAssets(c, { platform: flags.platform, env: flags.env, org: flags.org, tag: flags.tag, location: flags.location }));
+  if (files) {
+    await files.run();
+    if (gather) results.assets = JSON.parse(assetLines.join("\n"));
+  }
   if (rollout) {
     await rollout.run();
     if (gather) results.server = JSON.parse(serverLines.join("\n"));

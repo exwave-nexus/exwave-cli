@@ -212,7 +212,7 @@ describe("the command line", () => {
     expect(await main(["server"], ctx.cwd, ctx.env, ctx.out, ctx)).toBe(0);
     expect(ctx.out.lines.join("\n")).toMatch(/exwave server: your game server/);
     expect(await main(["assets", "--help"], ctx.cwd, ctx.env, ctx.out, ctx)).toBe(0);
-    expect(ctx.out.lines.join("\n")).toMatch(/exwave assets: game files in versions/);
+    expect(ctx.out.lines.join("\n")).toMatch(/exwave assets: big files in versions/);
   });
 
   it("deploys the server part from the command line, and changes nothing without --yes", async () => {

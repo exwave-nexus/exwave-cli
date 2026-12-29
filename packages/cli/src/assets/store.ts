@@ -1,53 +1,68 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, createWriteStream, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream } from "node:stream/web";
 import type { ApiClient } from "../client.js";
 import { CliError, EXIT } from "../errors.js";
 import type { Fetch } from "../http.js";
+import type { Operation } from "../operations.js";
 import { type AssetFile, checkFiles } from "./manifest.js";
-
-/**
- * Where asset versions live in a game's Asset Storage. Everything sits under one prefix,
- * apart from the files a studio or its players upload by path:
- *
- *   _exwave/assets/objects/<sha256>       a file's content, stored once
- *   _exwave/assets/versions/<name>.json   a published version, which never changes
- *   _exwave/assets/live.json              the version players get (a copy of it)
- *
- * Players may read objects/ and live.json, but not versions/.
- */
-export const PREFIX = "_exwave/assets/";
-export const OBJECTS = `${PREFIX}objects/`;
-export const VERSIONS = `${PREFIX}versions/`;
-export const LIVE = `${PREFIX}live.json`;
-export const PLAYER_RULES = [`${OBJECTS}**`, LIVE];
-
-export interface AssetVersion {
-  format: 1;
-  version: string;
-  published_at: string;
-  files: AssetFile[];
-}
-
-interface StoredFile {
-  path: string;
-  size: number;
-  updated_at: string;
-}
+import { OPS } from "./operations.js";
 
 export interface Storage {
   location: string;
   access_mode: string;
   quota_bytes: number;
   used_bytes: number;
-  reserved_bytes: number;
 }
 
-interface Download {
-  path: string;
-  url?: string;
-  error?: { code: string };
+/** What Git knows about a version. All optional: Git is. */
+export interface Origin {
+  branch?: string;
+  commit?: string;
+  message?: string;
+  author?: string;
+}
+
+export interface Version extends Origin {
+  number: number;
+  name?: string | null;
+  file_count: number;
+  total_bytes: number;
+  live_in: string[];
+  created_at: string;
+}
+
+export interface VersionFile extends AssetFile {
+  tags: string[];
+  who: { text: string };
+}
+
+/** The part of exwave.toml that goes live with a version, as it is written there. */
+export interface Settings {
+  tags?: Record<string, unknown>;
+  access?: Record<string, unknown>;
+  envs?: Record<string, { access: Record<string, unknown> }>;
+}
+
+export interface Comparison {
+  changed: boolean;
+  /** `version` is null when only tags and rules were saved so far. */
+  live: { id: string; version: number | null } | null;
+  files: { total: number; added: number; changed: number; removed: number };
+  to_send: { files: number; bytes: number };
+  access: { effect: string; files: number; examples: string[]; message: string }[];
+  /** Changes made in Nexus that this deployment would undo. */
+  undoes?: { files: number; examples: string[]; message: string }[];
+  warnings: { code: string; message: string }[];
+}
+
+export interface Deployment {
+  id: string;
+  version: number;
 }
 
 interface Upload {
@@ -56,27 +71,48 @@ interface Upload {
   headers: Record<string, string>;
 }
 
-const changed = (asset: AssetFile) => new CliError(`${asset.path} changed while it was uploading. Run exwave assets push again.`, EXIT.conflict);
+/** Where the bytes of a content are on this computer, or undefined when they are not here. */
+export type Source = (file: AssetFile) => Promise<string | undefined>;
+
+export interface Progress {
+  sent(file: AssetFile): void;
+}
+
+const WORKERS = 6;
+/** The most contents one request takes. */
+const BATCH = 100;
+/** Links expire: ask for no more than can be sent in a while. */
+const BATCH_BYTES = 2 * 1024 ** 3;
+
+export const names = (files: { path: string }[], max = 3) =>
+  `${files
+    .slice(0, max)
+    .map((f) => f.path)
+    .join(", ")}${files.length > max ? ` and ${files.length - max} more` : ""}`;
+
+const changedWhileSent = (file: AssetFile) => new CliError(`${file.path} changed while it was sent. Run the command again.`, EXIT.conflict);
 
 /**
  * Streams a file to a signed URL and returns the status. Not fetch with a file blob: Bun
  * 1.3.13, which the standalone binary is built with, crashes on small ones over TLS.
  */
-function sendFile(upload: Upload, file: string, asset: AssetFile): Promise<number> {
+function sendFile(upload: Upload, from: string, file: AssetFile): Promise<number> {
   return new Promise((resolve, reject) => {
     const hash = createHash("sha256");
     const request = upload.url.startsWith("https:") ? httpsRequest : httpRequest;
-    const req = request(upload.url, { method: upload.method, headers: { ...upload.headers, "content-length": asset.size } }, (res) => {
+    const headers = Object.fromEntries(Object.entries(upload.headers).filter(([name]) => name.toLowerCase() !== "content-length"));
+    const req = request(upload.url, { method: upload.method, headers: { ...headers, "content-length": file.size } }, (res) => {
       res.resume();
       res.on("error", reject);
       res.on("end", () => {
-        const status = res.statusCode ?? 0;
-        // Never store other content under this hash.
-        if (status < 300 && hash.digest("hex") !== asset.sha256) reject(changed(asset));
-        else resolve(status);
+        const answered = () => resolve(res.statusCode ?? 0);
+        // The storage can refuse a changed file before its end is seen here: say why first.
+        if (size === file.size && !content.readableEnded) content.once("end", answered);
+        else answered();
       });
     });
-    const content = createReadStream(file);
+    const content = createReadStream(from);
+    let size = 0;
     // Nothing for ten minutes: give up, and let the retry start again.
     req.setTimeout(600_000, () => req.destroy(new Error("no answer from the storage")));
     req.on("error", (e) => {
@@ -84,7 +120,20 @@ function sendFile(upload: Upload, file: string, asset: AssetFile): Promise<numbe
       reject(e);
     });
     content.on("error", (e) => req.destroy(e));
-    content.on("data", (d) => hash.update(d));
+    content.on("data", (d) => {
+      hash.update(d);
+      size += d.length;
+      if (size > file.size) {
+        content.destroy();
+        reject(changedWhileSent(file));
+        req.destroy();
+      }
+    });
+    content.on("end", () => {
+      if (size === file.size && hash.digest("hex") === file.sha256) return;
+      reject(changedWhileSent(file));
+      req.destroy();
+    });
     content.pipe(req);
   });
 }
@@ -108,6 +157,26 @@ export async function eachOf<T>(items: T[], workers: number, work: (item: T) => 
   );
 }
 
+/** One file per content: two files with the same content are sent once. */
+const contentsOf = (files: AssetFile[]) => [...new Map(files.map((f) => [f.sha256, f])).values()];
+
+function batches(files: AssetFile[]): AssetFile[][] {
+  const all: AssetFile[][] = [];
+  let bytes = 0;
+  for (const f of files) {
+    const last = all.at(-1);
+    if (last && last.length < BATCH && bytes + f.size <= BATCH_BYTES) {
+      last.push(f);
+      bytes += f.size;
+    } else {
+      all.push([f]);
+      bytes = f.size;
+    }
+  }
+  return all;
+}
+
+/** Asset Storage's routes for versions. It decides; this only asks, sends and downloads. */
 export class AssetStore {
   constructor(
     readonly client: ApiClient,
@@ -116,8 +185,15 @@ export class AssetStore {
     private readonly sleep: (ms: number) => Promise<void>,
   ) {}
 
+  /** Set for a key made for game servers: it only reaches versions that were live, by path. */
+  private game: { version: number; paths: Map<string, string>; known: Set<string> } | undefined;
+
   private get path() {
     return { platform: this.platform };
+  }
+
+  private post<T>(op: Operation, body: unknown, what: string): Promise<T> {
+    return this.retry(() => this.client.json<T>(op, { path: this.path, body }, what));
   }
 
   /** Storage's state, or undefined when the game has not turned it on. */
@@ -130,27 +206,15 @@ export class AssetStore {
     }
   }
 
-  async enable(location: string): Promise<Storage> {
+  groups(): Promise<{ slug: string; name: string }[]> {
+    return this.client.all<{ slug: string; name: string }>("listPlayerGroups", { path: this.path }, "Listing player groups");
+  }
+
+  enable(location: string): Promise<Storage> {
     return this.client.json<Storage>("enable_asset_storage", { path: this.path, body: { location } }, "Turning on Asset Storage");
   }
 
-  private list(prefix: string): Promise<StoredFile[]> {
-    return this.client.all<StoredFile>("list_asset_files", { path: this.path, query: { prefix, limit: "1000" } }, "Listing stored files");
-  }
-
-  /** The hashes already stored. */
-  async objects(): Promise<Set<string>> {
-    return new Set((await this.list(OBJECTS)).map((f) => f.path.slice(OBJECTS.length)));
-  }
-
-  /** Published versions, newest first. */
-  async versions(): Promise<{ version: string; published_at: string }[]> {
-    return (await this.list(VERSIONS))
-      .map((f) => ({ version: f.path.slice(VERSIONS.length).replace(/\.json$/, ""), published_at: f.updated_at }))
-      .sort((a, b) => b.published_at.localeCompare(a.published_at));
-  }
-
-  /** Tries again after a network failure, a 429 or a 5xx: uploads are many and long. */
+  /** Tries again after a network failure, a 429 or a 5xx: transfers are many and long. */
   private async retry<T>(work: () => Promise<T>): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       try {
@@ -172,110 +236,185 @@ export class AssetStore {
       if (e instanceof CliError) throw e;
       throw new CliError(`${what} failed: ${(e as Error).message}.`, EXIT.unavailable);
     }
-    if (status < 200 || status > 299) throw new CliError(`${what} failed: the storage answered ${status}.`, status >= 500 || status === 429 ? EXIT.unavailable : EXIT.error);
+    // 403: the link expired. The next try asks for a new one.
+    if (status < 200 || status > 299) throw new CliError(`${what} failed: the storage answered ${status}.`, status >= 500 || status === 429 || status === 403 ? EXIT.unavailable : EXIT.error);
   }
 
-  private async get(what: string, url: string): Promise<Response> {
-    let res!: Response;
-    await this.transfer(what, async () => (res = await this.fetchImpl(url)).status);
-    return res;
+  private async uploads(files: AssetFile[]): Promise<Map<string, Upload>> {
+    const body = { contents: files.map(({ sha256, size }) => ({ sha256, size })) };
+    const { data } = await this.post<{ data: { sha256: string; stored: boolean; upload: Upload | null }[] }>(OPS.uploads, body, "Preparing the upload");
+    return new Map(data.flatMap((d) => (!d.stored && d.upload ? [[d.sha256, d.upload] as const] : [])));
   }
 
-  private async put(path: string, name: string, size: number, contentType: string, send: (upload: Upload) => Promise<number>): Promise<void> {
-    await this.retry(async () => {
-      const upload = await this.client.json<Upload & { upload_id: string }>(
-        "create_asset_upload",
-        { path: this.path, body: { path, content_length: size, content_type: contentType } },
-        `Uploading ${name}`,
-      );
-      await this.transfer(`Uploading ${name}`, () => send(upload));
-      await this.client.call("complete_asset_upload", { path: { ...this.path, upload_id: upload.upload_id } }, `Uploading ${name}`);
-    });
-  }
-
-  /** Uploads a file's content under its hash. */
-  putObject(file: string, asset: AssetFile): Promise<void> {
-    return this.put(OBJECTS + asset.sha256, asset.path, asset.size, "application/octet-stream", (upload) => sendFile(upload, file, asset));
-  }
-
-  private putJson(path: string, name: string, value: unknown): Promise<void> {
-    const text = JSON.stringify(value);
-    return this.put(path, name, Buffer.byteLength(text), "application/json", async (u) => (await this.fetchImpl(u.url, { method: u.method, headers: u.headers, body: text })).status);
-  }
-
-  putVersion(v: AssetVersion): Promise<void> {
-    return this.putJson(`${VERSIONS}${v.version}.json`, `version ${v.version}`, v);
-  }
-
-  putLive(v: AssetVersion): Promise<void> {
-    return this.putJson(LIVE, "the live version", v);
-  }
-
-  private async sign(paths: string[]): Promise<Download[]> {
-    return (await this.client.json<{ files: Download[] }>("sign_asset_downloads", { path: this.path, body: { paths } }, "Reading stored files")).files;
-  }
-
-  private async readVersion(path: string, name: string): Promise<AssetVersion | undefined> {
-    return this.retry(async () => {
-      const [file] = await this.sign([path]);
-      if (!file?.url) {
-        if (!file?.error || file.error.code === "not_found") return undefined;
-        throw new CliError(`Reading ${name} failed (${file.error.code}).`);
+  /** Sends the contents Exwave does not have. Returns what was sent. */
+  async send(files: AssetFile[], source: Source, progress?: Progress): Promise<AssetFile[]> {
+    const sent: AssetFile[] = [];
+    for (const batch of batches(contentsOf(files))) {
+      const links = await this.uploads(batch);
+      const wanted = batch.filter((f) => links.has(f.sha256));
+      const from = new Map<string, string>();
+      const nowhere: AssetFile[] = [];
+      for (const f of wanted) {
+        const file = await source(f);
+        if (file) from.set(f.sha256, file);
+        else nowhere.push(f);
       }
-      const v = (await (await this.get(`Reading ${name}`, file.url)).json()) as AssetVersion;
-      if (v?.format !== 1 || !Array.isArray(v.files)) throw new CliError(`${name} was written by a newer exwave. Update the CLI, then try again.`);
-      checkFiles(v.files, name);
-      return v;
-    });
-  }
-
-  version(name: string): Promise<AssetVersion | undefined> {
-    return this.readVersion(`${VERSIONS}${name}.json`, `version ${name}`);
-  }
-
-  live(): Promise<AssetVersion | undefined> {
-    return this.readVersion(LIVE, "the live version");
-  }
-
-  /** Downloads one file's content to `write`, and checks it against its hash. */
-  async download(asset: AssetFile, write: (chunk: Uint8Array) => void, restart: () => void): Promise<void> {
-    await this.retry(async () => {
-      restart();
-      const [file] = await this.sign([OBJECTS + asset.sha256]);
-      if (!file?.url) throw new CliError(`${asset.path} is not stored in this game. Push it from a computer that has it: exwave assets push`, EXIT.notFound);
-      const res = await this.get(`Downloading ${asset.path}`, file.url);
-      const hash = createHash("sha256");
-      try {
-        for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-          hash.update(chunk);
-          write(chunk);
-        }
-      } catch (e) {
-        throw new CliError(`Downloading ${asset.path} failed: ${(e as Error).message}.`, EXIT.unavailable);
-      }
-      if (hash.digest("hex") !== asset.sha256) throw new CliError(`Downloading ${asset.path} failed: the content does not match its hash.`, EXIT.unavailable);
-    });
-  }
-
-  /** The rules that let every player read published files, created when missing. Returns the ones it could not create. */
-  async openToPlayers(): Promise<{ created: string[]; blocked: string[] }> {
-    const rules = await this.client.all<{ pattern: string }>("list_asset_rules", { path: this.path }, "Reading access rules");
-    const created: string[] = [];
-    const blocked: string[] = [];
-    for (const pattern of PLAYER_RULES.filter((p) => !rules.some((r) => r.pattern === p))) {
-      try {
-        await this.client.call(
-          "create_asset_rule",
-          { path: this.path, body: { pattern, read: { everyone: true }, description: "Published assets (exwave assets publish)" } },
-          "Letting players read published assets",
+      if (nowhere.length > 0) {
+        throw new CliError(
+          `Exwave does not have ${names(nowhere)}, and ${nowhere.length === 1 ? "that version of it is" : "those versions of them are"} not on this computer. Run exwave assets push on the computer that has ${nowhere.length === 1 ? "it" : "them"}.`,
+          EXIT.conflict,
         );
-        created.push(pattern);
+      }
+      await eachOf(wanted, WORKERS, async (f) => {
+        let link = links.get(f.sha256);
+        await this.retry(async () => {
+          link ??= (await this.uploads([f])).get(f.sha256);
+          const upload = link;
+          link = undefined;
+          if (upload) await this.transfer(`Sending ${f.path}`, () => sendFile(upload, from.get(f.sha256)!, f));
+        });
+        progress?.sent(f);
+      });
+      if (wanted.length > 0) {
+        const { data } = await this.post<{ data: { sha256: string; stored: boolean; error?: { code: string } }[] }>(OPS.complete, { sha256: wanted.map((f) => f.sha256) }, "Checking the upload");
+        const refused = new Set(data.filter((d) => !d.stored).map((d) => d.sha256));
+        const bad = wanted.filter((f) => refused.has(f.sha256));
+        if (bad.length > 0) throw new CliError(`${names(bad)} did not arrive whole. Run the command again.`, EXIT.unavailable);
+      }
+      sent.push(...wanted);
+    }
+    return sent;
+  }
+
+  /**
+   * Registers a list as a version. Exwave says which contents it misses: these are sent
+   * first, and a list it already has is the version it already is.
+   */
+  async register(files: AssetFile[], origin: Origin & { name?: string }, source: Source, progress?: (missing: { files: number }) => Progress): Promise<{ version: Version; sent: AssetFile[] }> {
+    const body = { files: files.map(({ path, sha256, size }) => ({ path, sha256, size })), ...origin };
+    const sent: AssetFile[] = [];
+    for (let round = 0; ; round++) {
+      try {
+        const version = await this.post<Version>(OPS.createVersion, body, "Saving the version");
+        return { version, sent };
       } catch (e) {
-        // One of the studio's own rules already covers this path.
-        if (!(e instanceof CliError) || e.apiError?.code !== "rule_overlaps") throw e;
-        blocked.push(pattern);
+        if (!(e instanceof CliError) || e.apiError?.code !== "contents_missing" || round === 2) throw e;
+        const { missing, missing_count } = e.apiError.details as { missing: AssetFile[]; missing_count: number };
+        // It names the first thousand: for more, go through the whole list.
+        const candidates = missing_count > missing.length ? files : missing;
+        sent.push(...(await this.send(candidates, source, progress?.({ files: missing_count }))));
       }
     }
-    return { created, blocked };
+  }
+
+  versions(limit?: number): Promise<Version[]> {
+    return this.client.all<Version>(OPS.versions, { path: this.path, query: { limit: String(Math.min(limit ?? 100, 100)) } }, "Listing versions", limit);
+  }
+
+  /** A version by its number or its name. */
+  version(ref: string): Promise<Version> {
+    return this.client.json<Version>(OPS.version, { path: { ...this.path, version: ref } }, `Reading version ${ref}`);
+  }
+
+  async versionFiles(number: number): Promise<VersionFile[]> {
+    const files = await this.client.all<VersionFile>(OPS.versionFiles, { path: { ...this.path, version: String(number) }, query: { limit: "1000" } }, `Reading version ${number}`);
+    checkFiles(files, `version ${number}`);
+    return files;
+  }
+
+  compare(body: Settings & { files: AssetFile[] }): Promise<Comparison> {
+    return this.post<Comparison>(OPS.preview, { ...body, files: body.files.map(({ path, sha256, size }) => ({ path, sha256, size })) }, "Comparing with the live version");
+  }
+
+  deploy(body: Settings & { version: number; expected_live: string | null; undo_nexus_changes?: true } & Origin): Promise<Deployment> {
+    return this.client.json<Deployment>(OPS.deploy, { path: this.path, body }, "Going live");
+  }
+
+  /**
+   * The files of the live version, or of one that was live, for a game server. From then on
+   * downloads use the routes for game files. `known` are the contents that came from Exwave.
+   */
+  async gameFiles(ref: string | undefined, known: Iterable<string>): Promise<{ version: number; files: AssetFile[] }> {
+    const files: AssetFile[] = [];
+    let version: number | undefined;
+    let cursor: string | null | undefined;
+    do {
+      // Later pages keep to the first one's version, also when another goes live meanwhile.
+      const query = { limit: "100", ...(version !== undefined ? { version: String(version) } : ref ? { version: ref } : {}), ...(cursor ? { cursor } : {}) };
+      const page = await this.retry(() => this.client.json<{ version: number; data: AssetFile[]; next_cursor: string | null }>(OPS.gameFiles, { path: this.path, query }, "Listing the game's files"));
+      version = page.version;
+      files.push(...page.data.map(({ path, sha256, size }) => ({ path, sha256, size })));
+      cursor = page.next_cursor;
+    } while (cursor);
+    checkFiles(files, `version ${version}`);
+    this.game = { version, paths: new Map(files.map((f) => [f.sha256, f.path])), known: new Set(known) };
+    return { version, files };
+  }
+
+  /** Download links by content. What Exwave does not have is left out. */
+  private async links(files: AssetFile[]): Promise<Map<string, string>> {
+    if (this.game) {
+      const { version, paths } = this.game;
+      const { data } = await this.post<{ data: { sha256?: string; url?: string }[] }>(OPS.gameDownloads, { version, paths: files.map((f) => paths.get(f.sha256)!) }, "Preparing the download");
+      return new Map(data.flatMap((d) => (d.url && d.sha256 ? [[d.sha256, d.url] as const] : [])));
+    }
+    const { data } = await this.post<{ data: { sha256: string; url?: string; error?: { code: string } }[] }>(OPS.downloads, { sha256: files.map((f) => f.sha256) }, "Preparing the download");
+    return new Map(data.flatMap((d) => (d.url ? [[d.sha256, d.url] as const] : [])));
+  }
+
+  /** Which of these contents Exwave has. */
+  async stored(files: AssetFile[]): Promise<Set<string>> {
+    if (this.game) return new Set([...this.game.known, ...this.game.paths.keys()]);
+    const found = new Set<string>();
+    for (const batch of batches(contentsOf(files))) for (const sha256 of (await this.links(batch)).keys()) found.add(sha256);
+    return found;
+  }
+
+  /** Downloads each file to a temporary place, checks it, and hands it over. Returns the files Exwave does not have. */
+  async download(files: AssetFile[], temp: () => string, done: (file: AssetFile, temp: string) => Promise<void>): Promise<AssetFile[]> {
+    const nowhere: AssetFile[] = [];
+    for (const batch of batches(files)) {
+      const links = await this.links(contentsOf(batch));
+      nowhere.push(...batch.filter((f) => !links.has(f.sha256)));
+      await eachOf(
+        batch.filter((f) => links.has(f.sha256)),
+        WORKERS,
+        async (f) => {
+          let link: string | undefined = links.get(f.sha256);
+          const what = `Downloading ${f.path}`;
+          const to = temp();
+          try {
+            await this.retry(async () => {
+              link ??= (await this.links([f])).get(f.sha256);
+              const url = link;
+              link = undefined;
+              if (!url) throw new CliError(`${what} failed: Exwave does not have it any more.`, EXIT.notFound);
+              let res!: Response;
+              await this.transfer(what, async () => (res = await this.fetchImpl(url)).status);
+              const hash = createHash("sha256");
+              try {
+                await pipeline(
+                  res.body ? Readable.fromWeb(res.body as ReadableStream<Uint8Array>) : Readable.from([]),
+                  new Transform({
+                    transform(chunk: Buffer, _, next) {
+                      hash.update(chunk);
+                      next(null, chunk);
+                    },
+                  }),
+                  createWriteStream(to),
+                );
+              } catch (e) {
+                throw new CliError(`${what} failed: ${(e as Error).message}.`, EXIT.unavailable);
+              }
+              if (hash.digest("hex") !== f.sha256) throw new CliError(`${what} failed: it did not arrive whole.`, EXIT.unavailable);
+            });
+            await done(f, to);
+          } finally {
+            rmSync(to, { force: true });
+          }
+        },
+      );
+    }
+    return nowhere;
   }
 }

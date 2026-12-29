@@ -48,6 +48,7 @@ Start here:
                                 Game files in versions: upload, make live, roll back, download
   server init | build | deploy  Your game server: a Dockerfile, its image, and its fleet
   db open | url | connect       The game's database: tables in Nexus, connection URL, psql
+  db migrations | objects       Its migrations, and its JSON objects (list, export, import)
   mcp setup | status | remove | url
                                 Connect your AI agents (Claude, Cursor…) to Exwave
 
@@ -417,7 +418,16 @@ export async function main(
         });
         return 0;
       case "db":
-        return await db(ctx, p.slice(1), { platform: v.platform, ...envFlags, role: v.role, mongodb: v.mongodb, help: v.help });
+        return await db(ctx, p.slice(1), {
+          platform: v.platform,
+          ...envFlags,
+          role: v.role,
+          mongodb: v.mongodb,
+          help: v.help,
+          yes: v.yes,
+          dryRun: v["dry-run"],
+          limit: v.limit === undefined ? undefined : Number(v.limit),
+        });
       case "logout":
         await logout(ctx);
         return 0;

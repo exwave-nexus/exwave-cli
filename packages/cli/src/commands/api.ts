@@ -516,6 +516,9 @@ export function commandHelp(op: Operation, entry: CommandEntry): string {
 /** Lines added under a body field's flag in --help, past the spec's one-line description. */
 const FLAG_NOTES: Record<string, string> = {
   "platforms.postgresql.create mongodb": "Same roles and passwords as SQL. Change streams are not supported.",
+  "platforms.postgresql.objects.create fields": 'For example: --fields \'[{"name":"coins","type":"whole_number","start":0,"min":0}]\'',
+  "platforms.postgresql.objects.fields.update min": "To remove a limit: --data '{\"min\": null}'",
+  "platforms.postgresql.objects.fields.update max": "To remove a limit: --data '{\"max\": null}'",
 };
 
 /** Hand-written commands under `exwave api`, shown in their group's help next to the generated ones. */

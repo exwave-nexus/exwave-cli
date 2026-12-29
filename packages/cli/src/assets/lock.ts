@@ -1,12 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { CliError, EXIT } from "../errors.js";
 
 export const DEFAULT_LOCK = "exwave-assets.lock";
-const HEADER = "# Exwave assets: commit this file. It names the version of the asset files that goes with this code.";
-
-/** The version's files as this computer last had them. Never committed. */
-export const listFile = (root: string) => join(root, ".exwave", "assets", "files.list");
+const HEADER = "# The version of this game's files that goes with this code. Commit it with your code.\n# exwave assets push and pull write it.";
 
 export interface Lock {
   game: string;
@@ -14,18 +10,20 @@ export interface Lock {
 }
 
 /**
- * Reads the lock file. After a merge, both sides can be in it: every version builds on the
- * one before it, so the highest number has both sides' files. Undefined without the file,
- * or when an older CLI wrote it (a list of files).
+ * Reads the versions the lock file names for this game: one, or two after a Git merge left both
+ * sides in it, this branch's first. None without the file, for another game, or when an
+ * older CLI wrote it (a list of files).
  */
-export function readLock(file: string): Lock | undefined {
-  if (!existsSync(file)) return undefined;
-  const text = readFileSync(file, "utf8");
-  const versions = [...text.matchAll(/^version = ([1-9]\d{0,14})\s*$/gm)].map((m) => Number(m[1]));
+export function readLock(file: string, game: string): number[] {
+  if (!existsSync(file)) return [];
+  // With merge.conflictStyle = diff3, Git also shows what both sides had before.
+  const text = readFileSync(file, "utf8").replace(/^\|{7}[\s\S]*?(?=^={7})/gm, "");
   const games = new Set([...text.matchAll(/^game = "([^"\n]+)"\s*$/gm)].map((m) => m[1]!));
   if (games.size > 1) throw new CliError(`${file} names two games. Keep the lines of one of them.`, EXIT.conflict);
-  const [game] = games;
-  return game && versions.length > 0 ? { game, version: Math.max(...versions) } : undefined;
+  if (!games.has(game)) return [];
+  const versions = [...new Set([...text.matchAll(/^version = ([1-9]\d{0,14})\s*$/gm)].map((m) => Number(m[1])))];
+  if (versions.length > 2) throw new CliError(`${file} names ${versions.length} versions. Keep the line of one of them.`, EXIT.conflict);
+  return versions;
 }
 
 /** False when it already says the same. */

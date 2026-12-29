@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ensureExwaveDir } from "../project.js";
-import { hashFile } from "./manifest.js";
+import { hashFile } from "./files.js";
 
 /** What a file looked like when it was last read, to not read it again. */
 interface Seen {
@@ -17,9 +17,14 @@ interface Seen {
 interface StateFile {
   format: 1;
   seen: Record<string, Seen>;
-  /** Each file as it was here when it last matched the list: tells the person's own changes from everyone else's. */
-  synced?: Record<string, string>;
-  /** The last version pushed or pulled here. */
+  /** By game: an env can send the same folders to a game of its own. */
+  games: Record<string, GameState>;
+}
+
+interface GameState {
+  /** Each file as this computer last sent or got it: tells the person's own changes from everyone else's. */
+  synced: Record<string, string>;
+  /** The last version whose files are all here. */
   version?: number;
 }
 
@@ -30,20 +35,23 @@ export class LocalState {
   private constructor(
     private readonly dir: string,
     private data: StateFile,
+    private readonly game: string,
   ) {}
 
-  static open(root: string): LocalState {
+  static open(root: string, game: string): LocalState {
     const dir = join(root, ".exwave", "assets");
-    let data: StateFile = { format: 1, seen: {} };
+    let data: StateFile = { format: 1, seen: {}, games: {} };
     try {
       const read = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as StateFile;
-      if (read?.format === 1 && read.seen) data = read;
+      if (read?.format === 1 && read.seen && read.games) data = read;
     } catch {
       // None yet, or unreadable: files are read again, and nothing counts as unchanged.
     }
     // Paths are keys: no prototype, so that any name is safe.
     const map = <T>(o: Record<string, T>): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, o);
-    return new LocalState(dir, { ...data, seen: map(data.seen), synced: data.synced && map(data.synced) });
+    const games = map(Object.fromEntries(Object.entries(data.games).map(([name, g]) => [name, { ...g, synced: map(g.synced) }])));
+    games[game] ??= { synced: map({}) };
+    return new LocalState(dir, { ...data, seen: map(data.seen), games }, game);
   }
 
   private ensure(...more: string[]): string {
@@ -60,36 +68,30 @@ export class LocalState {
     renameSync(temp, file);
   }
 
-  /** False on a computer where assets were never pulled or pushed. */
-  get started(): boolean {
-    return this.data.synced !== undefined;
+  private get here(): GameState {
+    return this.data.games[this.game]!;
   }
   get version(): number | undefined {
-    return this.data.version;
+    return this.here.version;
   }
   set version(n: number | undefined) {
-    this.data.version = n;
+    this.here.version = n;
   }
 
   synced(path: string): string | undefined {
-    return this.data.synced?.[path];
+    return this.here.synced[path];
   }
   setSynced(path: string, sha256: string | undefined): void {
-    this.data.synced ??= Object.create(null) as Record<string, string>;
-    if (sha256 === undefined) delete this.data.synced[path];
-    else this.data.synced[path] = sha256;
+    if (sha256 === undefined) delete this.here.synced[path];
+    else this.here.synced[path] = sha256;
   }
   syncedPaths(): string[] {
-    return Object.keys(this.data.synced ?? {});
+    return Object.keys(this.here.synced);
   }
-  start(): void {
-    this.data.synced ??= Object.create(null) as Record<string, string>;
-  }
-  /** Paths moved below another folder (`folder` became `folders`). */
+  /** Paths moved below another folder (`folder` became `folders`). What Exwave has keeps its paths: the next push moves them. */
   movePaths(move: (path: string) => string): void {
     const moved = <T>(o: Record<string, T>) => Object.assign(Object.create(null) as Record<string, T>, Object.fromEntries(Object.entries(o).map(([k, v]) => [move(k), v])));
     this.data.seen = moved(this.data.seen);
-    if (this.data.synced) this.data.synced = moved(this.data.synced);
   }
 
   /** The file's hash, read only when its size or times changed. */

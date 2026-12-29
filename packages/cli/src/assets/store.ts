@@ -9,7 +9,7 @@ import type { ApiClient } from "../client.js";
 import { CliError, EXIT } from "../errors.js";
 import type { Fetch } from "../http.js";
 import type { Operation } from "../operations.js";
-import { type AssetFile, checkFiles } from "./manifest.js";
+import { type AssetFile, checkFiles } from "./files.js";
 import { OPS } from "./operations.js";
 
 export interface Storage {
@@ -32,8 +32,34 @@ export interface Version extends Origin {
   name?: string | null;
   file_count: number;
   total_bytes: number;
+  /** The version it builds on. */
+  based_on?: number | null;
+  /** Made on a Git branch: apart until the branch is merged. */
+  on_branch?: boolean;
   live_in: string[];
   created_at: string;
+}
+
+/** What a push changes, on top of the newest version or of `based_on`. */
+export interface Change {
+  /** `was`: what this computer had before, null for nothing. Left out, the file counts whatever happened since. */
+  files: (AssetFile & { was?: string | null })[];
+  removed: { path: string; was?: string | null }[];
+  /** Folders that are complete as sent. */
+  replace?: string[];
+  based_on?: number;
+  /** A version of a Git branch that was merged. */
+  merge?: number;
+}
+
+/** A file that a colleague changed since this computer last had it. */
+export interface Conflict {
+  path: string;
+  change: "added" | "changed" | "removed";
+  version: number;
+  author: string | null;
+  now: { sha256: string; size: number } | null;
+  yours: { sha256: string; size: number } | null;
 }
 
 export interface VersionFile extends AssetFile {
@@ -287,11 +313,11 @@ export class AssetStore {
   }
 
   /**
-   * Registers a list as a version. Exwave says which contents it misses: these are sent
-   * first, and a list it already has is the version it already is.
+   * Makes a version. Exwave says which contents it misses: these are sent first. When nothing
+   * changes, it answers with the version it already has.
    */
-  async register(files: AssetFile[], origin: Origin & { name?: string }, source: Source, progress?: (missing: { files: number }) => Progress): Promise<{ version: Version; sent: AssetFile[] }> {
-    const body = { files: files.map(({ path, sha256, size }) => ({ path, sha256, size })), ...origin };
+  async register(change: Change, origin: Origin & { name?: string }, source: Source, progress?: (missing: { files: number }) => Progress): Promise<{ version: Version; sent: AssetFile[] }> {
+    const body = { ...change, ...origin };
     const sent: AssetFile[] = [];
     for (let round = 0; ; round++) {
       try {
@@ -301,7 +327,7 @@ export class AssetStore {
         if (!(e instanceof CliError) || e.apiError?.code !== "contents_missing" || round === 2) throw e;
         const { missing, missing_count } = e.apiError.details as { missing: AssetFile[]; missing_count: number };
         // It names the first thousand: for more, go through the whole list.
-        const candidates = missing_count > missing.length ? files : missing;
+        const candidates = missing_count > missing.length ? change.files : missing;
         sent.push(...(await this.send(candidates, source, progress?.({ files: missing_count }))));
       }
     }
@@ -322,8 +348,8 @@ export class AssetStore {
     return files;
   }
 
-  compare(body: Settings & { files: AssetFile[] }): Promise<Comparison> {
-    return this.post<Comparison>(OPS.preview, { ...body, files: body.files.map(({ path, sha256, size }) => ({ path, sha256, size })) }, "Comparing with the live version");
+  compare(body: Settings & (Change | { version: number })): Promise<Comparison> {
+    return this.post<Comparison>(OPS.preview, body, "Comparing with the live version");
   }
 
   deploy(body: Settings & { version: number; expected_live: string | null; undo_nexus_changes?: true } & Origin): Promise<Deployment> {

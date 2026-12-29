@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, 
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { scan } from "../src/assets/list.js";
-import { formatManifest, parseManifest } from "../src/assets/manifest.js";
+import { checkFiles } from "../src/assets/files.js";
 import { assetsProject } from "../src/assets/project.js";
 import { LocalState } from "../src/assets/state.js";
 import { setTomlKey } from "../src/assets/toml.js";
@@ -32,25 +32,16 @@ function game(files: Record<string, string> = {}, over: Partial<Context> = {}, s
   for (const [path, text] of Object.entries(files)) write(ctx.cwd, path, text);
   return ctx;
 }
-const listOf = (ctx: Context) => parseManifest(readFileSync(join(ctx.cwd, ".exwave/assets/files.list"), "utf8"), "list");
-const paths = (ctx: Context) => listOf(ctx).map((f) => f.path);
+const paths = () => s.versions.at(-1)!.files.map((f) => f.path);
 const read = (ctx: Context, path: string) => readFileSync(join(ctx.cwd, path), "utf8");
 const said = (ctx: { out: { errors: string[] } }) => ctx.out.errors.join("\n");
 
-describe("the list of assets", () => {
-  it("reads back what it writes, sorted, whatever the line endings", () => {
-    const files = [file("b/two words.txt", "2"), file("a.txt", "")];
-    const text = formatManifest(files);
-    expect(text.split("\n")[1]).toBe(`${sha("")} 0 a.txt`);
-    expect(parseManifest(text, "m")).toEqual([files[1], files[0]]);
-    expect(parseManifest(text.replaceAll("\n", "\r\n"), "m")).toEqual([files[1], files[0]]);
-  });
-
+describe("the files of the assets folders", () => {
   it("refuses paths that leave the folder, and repeats", () => {
-    for (const path of ["../x", "/etc/passwd", "a/../../x", "C:/x", "a\\b", "a//b"]) {
-      expect(() => parseManifest(`${sha("x")} 1 ${path}\n`, "m"), path).toThrow(/cannot be an asset/);
+    for (const path of ["../x", "/x", "a//b", "a/./b", "a\\b", "c:x", "a\nb"]) {
+      expect(() => checkFiles([file(path, "x")], "version 1"), path).toThrow(/cannot be an asset/);
     }
-    expect(() => parseManifest(`${sha("x")} 1 a\n${sha("y")} 1 a\n`, "m")).toThrow(/there twice/);
+    expect(() => checkFiles([file("a", "x"), file("a", "y")], "version 1")).toThrow(/there twice/);
   });
 
   it("has every file of the folders but hidden and linked ones, .meta files too, and reads a file again only when it changed", async () => {
@@ -59,7 +50,7 @@ describe("the list of assets", () => {
     const p = assetsProject(loadConfig(ctx.cwd, {}))!;
     const old = new Date(Date.now() - 60_000);
     utimesSync(join(ctx.cwd, "Art/a.png"), old, old);
-    const state = LocalState.open(ctx.cwd);
+    const state = LocalState.open(ctx.cwd, P1);
     const { files, links } = await scan(p, state);
     expect([...files.keys()]).toEqual(["Art/a.png", "Art/a.png.meta", "Levels/deep/one.bin"]);
     expect(links).toEqual(["Art/link"]);
@@ -105,7 +96,7 @@ describe("exwave assets without Git", () => {
     const ctx = game({ "Art/a.txt": "same", "Art/copy.txt": "same", "Levels/empty": "", "Levels/one.bin": "one" });
     await assets(ctx, ["push"], {});
     expect([...s.contents.keys()].sort()).toEqual([sha("same"), sha(""), sha("one")].sort());
-    expect(paths(ctx)).toEqual(["Art/a.txt", "Art/copy.txt", "Levels/empty", "Levels/one.bin"]);
+    expect(paths()).toEqual(["Art/a.txt", "Art/copy.txt", "Levels/empty", "Levels/one.bin"]);
     expect(said(ctx)).toMatch(/Version 1 is in Exwave: 4 files, 3 files sent \(7 B\)/);
     write(ctx.cwd, "Levels/one.bin", "changed");
     s.arrived.clear();
@@ -156,21 +147,89 @@ describe("exwave assets without Git", () => {
     expect(s.location).toBe("fr");
   });
 
-  it("two people without Git: pull gets the last version, keeps own changes, and push does not undo the other's", async () => {
+  /** Two computers in step with version 1. */
+  const pair = async (over: Partial<Context> = {}) => {
     const ann = game({ "Art/a.txt": "a1", "Art/b.txt": "b1", "Art/old.txt": "old" });
     await assets(ann, ["push"], {});
-    const bob = game();
+    const bob = game({}, over);
     await assets(bob, ["pull"], {});
+    return { ann, bob };
+  };
+
+  it("two people push different files, and nobody has to pull first", async () => {
+    const { ann, bob } = await pair();
     expect([read(bob, "Art/a.txt"), read(bob, "Art/old.txt")]).toEqual(["a1", "old"]);
     write(ann.cwd, "Art/a.txt", "a2");
     rmSync(join(ann.cwd, "Art/old.txt"));
     await assets(ann, ["push"], {});
+    expect(s.posts("/versions").at(-1)!.body).toEqual({ files: [{ ...file("Art/a.txt", "a2"), was: sha("a1") }], removed: [{ path: "Art/old.txt", was: sha("old") }] });
     write(bob.cwd, "Art/b.txt", "b2");
-    await expect(assets(bob, ["push"], {})).rejects.toThrow(/Version 2 was pushed since/);
-    await assets(bob, ["pull"], {});
-    expect([read(bob, "Art/a.txt"), read(bob, "Art/b.txt"), existsSync(join(bob.cwd, "Art/old.txt"))]).toEqual(["a2", "b2", false]);
     await assets(bob, ["push"], {});
     expect([s.text("Art/a.txt"), s.text("Art/b.txt"), s.text("Art/old.txt")]).toEqual(["a2", "b2", undefined]);
+    expect(said(bob)).toMatch(/can have changes from others that are not on this computer/);
+    await assets(bob, ["pull"], {});
+    expect([read(bob, "Art/a.txt"), read(bob, "Art/b.txt"), existsSync(join(bob.cwd, "Art/old.txt"))]).toEqual(["a2", "b2", false]);
+    bob.out.errors.length = 0;
+    write(bob.cwd, "Art/b.txt", "b3");
+    await assets(bob, ["push"], {});
+    expect(said(bob)).not.toMatch(/from others/);
+  });
+
+  it("asks when a colleague changed the same file, and stops without someone to ask", async () => {
+    const prompt = scriptedPrompt([0]);
+    const { ann, bob } = await pair({ prompt });
+    write(ann.cwd, "Art/a.txt", "ann's");
+    await assets(ann, ["push"], {});
+    s.versions.at(-1)!.author = "Ann";
+    write(bob.cwd, "Art/a.txt", "bob's");
+    await expect(assets({ ...bob, prompt: undefined }, ["push"], {})).rejects.toThrow(/Ann changed Art\/a.txt in version 2.*--force.*--complete/);
+    await expect(assets(bob, ["push"], { dryRun: true })).rejects.toThrow(/Nothing was sent/);
+    expect(s.versions).toHaveLength(2);
+    await assets(bob, ["push"], {});
+    expect(prompt.asked).toEqual([expect.stringMatching(/^Ann changed Art\/a.txt in version 2, and you changed it too.* Keep mine \| Take theirs/)]);
+    expect(s.text("Art/a.txt")).toBe("bob's");
+  });
+
+  it("takes the colleague's side of one file and keeps the other", async () => {
+    const prompt = scriptedPrompt([2, 1, 0, 1]);
+    const { ann, bob } = await pair({ prompt });
+    for (const [ctx, name] of [[ann, "ann"], [bob, "bob"]] as const) for (const f of ["a", "b"]) write(ctx.cwd, `Art/${f}.txt`, name);
+    await assets(ann, ["push"], {});
+    await assets(bob, ["push"], {});
+    expect([read(bob, "Art/a.txt"), read(bob, "Art/b.txt"), s.text("Art/a.txt"), s.text("Art/b.txt")]).toEqual(["ann", "bob", "ann", "bob"]);
+    // She deletes a file that he changes: his goes when he says so.
+    await assets(ann, ["pull"], {});
+    rmSync(join(ann.cwd, "Art/old.txt"));
+    await assets(ann, ["push"], {});
+    write(bob.cwd, "Art/old.txt", "mine");
+    await assets(bob, ["push"], {});
+    expect(existsSync(join(bob.cwd, "Art/old.txt"))).toBe(false);
+  });
+
+  it("a computer that never pulled does not overwrite anything, --force does", async () => {
+    await pair();
+    const fresh = game({ "Art/a.txt": "older", "Art/b.txt": "b1" });
+    await expect(assets(fresh, ["push"], {})).rejects.toThrow(/changed the same file/);
+    await assets(fresh, ["push"], { force: true });
+    expect([s.text("Art/a.txt"), s.text("Art/old.txt")]).toEqual(["older", "old"]);
+  });
+
+  it("--complete makes the folders here the whole truth, and never empties one", async () => {
+    await assets(game({ "Art/a": "a", "Art/old": "o", "Levels/l": "l" }), ["push"], {});
+    const ci = game({ "Art/a": "a2" });
+    await assets(ci, ["push"], { complete: true });
+    expect(s.posts("/versions").at(-1)!.body).toEqual({ files: [file("Art/a", "a2")], removed: [], replace: ["Art"] });
+    expect(paths()).toEqual(["Art/a", "Levels/l"]);
+    mkdirSync(join(ci.cwd, "Levels"));
+    await expect(assets(ci, ["push"], { complete: true })).rejects.toThrow(/Levels is empty.*Nothing was sent/);
+    await expect(assets(ci, ["push"], { complete: true, force: true })).rejects.toThrow(/not both/);
+  });
+
+  it("keeps what it knows by game, since an env can have a game of its own", async () => {
+    const ctx = game({ "Art/a": "a" });
+    await assets(ctx, ["push"], {});
+    await assets(ctx, ["push"], { platform: "other-game" });
+    expect(s.posts("/versions").at(-1)!.body).toMatchObject({ files: [{ path: "Art/a", was: null }] });
   });
 
   it("pull <version> goes back, and never replaces a file Exwave does not have", async () => {
@@ -227,12 +286,11 @@ describe("exwave assets without Git", () => {
 
     const old = game({ "Levels/one": "1", "Art/a": "a" }, {}, `[assets]\nfolder = "Levels" # today\n\n[assets.tags]\nbase = ["one", "*/x"]\n`);
     await assets(old, ["push"], {});
-    expect(paths(old)).toEqual(["one"]);
+    expect(paths()).toEqual(["one"]);
     await assets(old, ["add", "Art"], {});
-    expect(paths(old)).toEqual(["Levels/one"]);
     expect(loadConfig(old.cwd, {}).project!.assets).toEqual({ folders: ["Levels", "Art"], tags: { base: ["Levels/one", "Levels/*/x"] } });
     await assets(old, ["push"], {});
-    expect(paths(old)).toEqual(["Art/a", "Levels/one"]);
+    expect(paths()).toEqual(["Art/a", "Levels/one"]);
   });
 
   it("add accepts a marked folder that is not downloaded here, and no other missing one", async () => {
@@ -265,7 +323,7 @@ describe("exwave assets without Git", () => {
       await assets(ctx, args, flags);
       return ctx.out.lines.map((l) => l.replace(/ +/g, " ").trim());
     };
-    expect(await lines(["ls"])).toEqual(["PATH SIZE", "Art/changed 3 B changed", "Art/gone 1 B not here", "Art/new 1 B new", "Art/same 1 B"]);
+    expect(await lines(["ls"])).toEqual(["PATH SIZE", "Art/changed 3 B changed", "Art/gone not here", "Art/new 1 B new", "Art/same 1 B"]);
     expect((await lines(["ls", "1"]))[1]).toBe("Art/changed 1 B base a, and b or c");
     expect(await lines(["ls"], { versions: true })).toEqual(["VERSION NAME PUSHED BRANCH BY FILES SIZE MESSAGE", "1 2026-01-01 10:00 3 3 B"]);
   });
@@ -425,6 +483,26 @@ describe("exwave deploy assets", () => {
     };
     await expect(deploy(ctx, { yes: true })).rejects.toThrow(/base was closed in Nexus/);
     expect(s.deployments).toHaveLength(0);
+  });
+
+  it("shows the comparison again when a colleague pushed before this version was made", async () => {
+    const prompt = scriptedPrompt([], [true, true]);
+    const ctx = game({ "Levels/a": "a" }, { prompt }, RULES);
+    s.beforeVersion = () => {
+      s.put("x");
+      s.versions.push({ number: 1, files: [file("Levels/x", "x")], based_on: null });
+    };
+    await deploy(ctx);
+    expect(said(ctx)).toMatch(/A colleague pushed in the meantime[\s\S]*2 files open to every player/);
+    expect([prompt.asked.length, s.live!.version, paths()]).toEqual([2, 2, ["Levels/a", "Levels/x"]]);
+  });
+
+  it("a build machine deploys complete folders", async () => {
+    await deploy(game({ "Levels/a": "a", "Levels/old": "o" }), { yes: true });
+    const ci = game({ "Levels/a": "a2" });
+    await expect(deploy(ci, { yes: true })).rejects.toThrow(/--complete/);
+    await deploy(ci, { yes: true, complete: true });
+    expect([s.live!.version, paths()]).toEqual([2, ["Levels/a"]]);
   });
 
   it("compares and asks again when something else went live", async () => {

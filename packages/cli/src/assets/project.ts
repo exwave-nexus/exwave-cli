@@ -3,8 +3,8 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { type Config, loadConfig, PROJECT_FILE } from "../config.js";
 import type { Context } from "../context.js";
 import { CliError, EXIT } from "../errors.js";
-import { DEFAULT_LOCK, listFile } from "./lock.js";
-import { pathProblem } from "./manifest.js";
+import { DEFAULT_LOCK } from "./lock.js";
+import { pathProblem } from "./files.js";
 
 /** The assets part of a project: which folders, and where paths start. */
 export interface AssetsProject {
@@ -16,8 +16,6 @@ export interface AssetsProject {
   folders: string[];
   /** `folder` in exwave.toml, which `folders` replaces. */
   single: string | undefined;
-  /** The files of the version this disk was last in step with, in .exwave/. */
-  list: string;
   /** In a Git repository: the file that says which version goes with a commit. */
   lock: string;
   lockName: string;
@@ -48,7 +46,6 @@ export function assetsProject(config: Config): AssetsProject | undefined {
     base: folders ? config.root : join(config.root, section.folder!),
     folders: folders ?? [""],
     single: folders ? undefined : cleanFolder(section.folder!),
-    list: listFile(config.root),
     lock,
     lockName: basename(lock),
   };

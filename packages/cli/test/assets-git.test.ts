@@ -53,7 +53,7 @@ function clone(): ReturnType<typeof context> {
 describe("assets in a Git repository", () => {
   it("push writes the version to a small file, and Git leaves out the whole folder", async () => {
     const ann = await shared();
-    expect(read(ann, LOCK)).toMatch(new RegExp(`^# .*\ngame = "${P1}"\nversion = 1\n$`));
+    expect(read(ann, LOCK)).toMatch(new RegExp(`^(# .*\n){2}game = "${P1}"\nversion = 1\n$`));
     expect(git(ann.cwd, "ls-files").trim().split("\n")).toEqual([".gitignore", LOCK, "exwave.toml"]);
     expect(said(ann)).toMatch(/Commit exwave-assets.lock/);
     expect(existsSync(join(ann.cwd, ".git/hooks/pre-commit"))).toBe(false);
@@ -71,7 +71,7 @@ describe("assets in a Git repository", () => {
     expect([read(bob, "Art/a"), read(bob, "Art/a.meta")]).toEqual(["1", "guid"]);
     expect(git(bob.cwd, "status", "--short")).toBe("");
     await assets(bob, ["pull", "latest"], {});
-    expect([read(bob, "Art/a"), readLock(join(bob.cwd, LOCK))]).toEqual(["2", { game: P1, version: 2 }]);
+    expect([read(bob, "Art/a"), readLock(join(bob.cwd, LOCK), P1)]).toEqual(["2", [2]]);
     // An earlier commit brings its own version back.
     git(bob.cwd, "checkout", "-q", "--", LOCK);
     await assets(bob, ["pull"], {});
@@ -93,7 +93,7 @@ describe("assets in a Git repository", () => {
     expect(() => git(bob.cwd, "pull", "-q", "--no-rebase")).toThrow();
     expect(read(bob, LOCK)).toMatch(/<<<<<<</);
     await assets(bob, ["pull"], {});
-    expect([read(bob, "Art/ann"), read(bob, "Art/bob"), readLock(join(bob.cwd, LOCK))]).toEqual(["ann", "bob", { game: P1, version: 3 }]);
+    expect([read(bob, "Art/ann"), read(bob, "Art/bob"), readLock(join(bob.cwd, LOCK), P1)]).toEqual(["ann", "bob", [3]]);
     expect(read(bob, LOCK)).not.toMatch(/<<<<<<</);
   });
 
@@ -101,10 +101,61 @@ describe("assets in a Git repository", () => {
     const ann = await shared();
     write(ann, LOCK, `# Exwave assets\n${"a".repeat(64)} 1 Art/x\n`);
     await assets(ann, ["pull"], {});
-    expect(readLock(join(ann.cwd, LOCK))).toEqual({ game: P1, version: 1 });
+    expect(readLock(join(ann.cwd, LOCK), P1)).toEqual([1]);
     write(ann, LOCK, `game = "other"\nversion = 9\n`);
     await assets(ann, ["pull"], {});
-    expect(readLock(join(ann.cwd, LOCK))).toEqual({ game: P1, version: 1 });
+    expect(readLock(join(ann.cwd, LOCK), P1)).toEqual([1]);
+  });
+
+  it("work on a branch stays apart until it is merged in Git, then the next push brings it", async () => {
+    const ann = await shared();
+    git(ann.cwd, "checkout", "-q", "-b", "boss");
+    write(ann, "Art/boss", "boss");
+    await assets(ann, ["push"], {});
+    expect(s.posts("/versions").at(-1)!.body).toMatchObject({ based_on: 1 });
+    expect(said(ann)).toMatch(/stays on the Git branch boss until you merge it/);
+    git(ann.cwd, "commit", "-qam", "Boss");
+    // Bob doesn't use the branch, and doesn't get its files.
+    const bob = clone();
+    await assets(bob, ["pull"], {});
+    write(bob, "Art/bob", "bob");
+    await assets(bob, ["push"], {});
+    expect([s.versions[2]!.on_branch, s.text("Art/boss", 3), s.text("Art/bob", 3)]).toEqual([false, undefined, "bob"]);
+    git(bob.cwd, "commit", "-qam", "Bob's");
+    git(bob.cwd, "push", "-q");
+    // Both sides changed the lock file: only a push joins them.
+    git(ann.cwd, "checkout", "-q", "main");
+    git(ann.cwd, "pull", "-q");
+    expect(() => git(ann.cwd, "merge", "-q", "boss")).toThrow();
+    await expect(assets(ann, ["pull"], {})).rejects.toThrow(/two versions after a Git merge, 3 and 2\. Join them with: exwave assets push/);
+    await assets(ann, ["push"], {});
+    expect(s.posts("/versions").at(-1)!.body).toMatchObject({ merge: 2 });
+    expect(s.posts("/versions").at(-1)!.body).not.toHaveProperty("based_on");
+    expect([s.text("Art/boss"), s.text("Art/bob"), readLock(join(ann.cwd, LOCK), P1)]).toEqual(["boss", "bob", [4]]);
+    await assets(ann, ["pull"], {});
+    expect(read(ann, "Art/bob")).toBe("bob");
+  });
+
+  it("a branch that Git merged without a conflict is brought in by the next push too", async () => {
+    const ann = await shared();
+    git(ann.cwd, "checkout", "-q", "-b", "boss");
+    write(ann, "Art/boss", "boss");
+    await assets(ann, ["push"], {});
+    git(ann.cwd, "commit", "-qam", "Boss");
+    git(ann.cwd, "checkout", "-q", "main");
+    git(ann.cwd, "merge", "-q", "boss");
+    await assets(ann, ["push"], {});
+    expect(s.versions.at(-1)).toMatchObject({ number: 3, merged: 2, on_branch: false });
+  });
+
+  it("on a branch, main's version is joined to the branch's after a merge", async () => {
+    const ann = await shared();
+    git(ann.cwd, "checkout", "-q", "-b", "boss");
+    write(ann, "Art/boss", "boss");
+    await assets(ann, ["push"], {});
+    write(ann, LOCK, `<<<<<<< HEAD\ngame = "${P1}"\nversion = 2\n||||||| base\ngame = "${P1}"\nversion = 9\n=======\ngame = "${P1}"\nversion = 1\n>>>>>>> main\n`);
+    await assets(ann, ["push"], {});
+    expect(s.posts("/versions").at(-1)!.body).toMatchObject({ based_on: 2, merge: 1 });
   });
 
   it("an env with a game of its own does not touch the file", async () => {

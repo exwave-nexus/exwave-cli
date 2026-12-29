@@ -56,7 +56,15 @@ export class Repo {
     return this.try(["symbolic-ref", "--quiet", "--short", "HEAD"]);
   }
 
-  /** The object of a file in a commit (or `:1` to `:3`, the sides of a conflict). */
+  /** On a branch other than the repository's main one? A detached HEAD, as on many build machines, is not a branch. */
+  onOwnBranch(): boolean {
+    const branch = this.branch();
+    if (branch === undefined) return false;
+    const main = this.try(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])?.replace(/^origin\//, "");
+    return main ? branch !== main : branch !== "main" && branch !== "master";
+  }
+
+  /** The object of a file in a commit. */
   blob(at: string, file: string): string | undefined {
     return this.try(["rev-parse", "--verify", "--quiet", `${at}:${this.name(file)}`]) || undefined;
   }

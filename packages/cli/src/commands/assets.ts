@@ -1,9 +1,10 @@
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve as resolvePath } from "node:path";
-import { type Changes, type DiskFile, listChanges, markSynced, scan, syncPlan } from "../assets/list.js";
-import { type AssetFile, readManifest, writeManifest } from "../assets/manifest.js";
-import { DEFAULT_LOCK, listFile, readLock, writeLock } from "../assets/lock.js";
-import { assertFolder, assertNoLinks, type AssetsProject, assetsProject, cleanFolder, editProjectFile, inFolders, loadAssets, requireAssets } from "../assets/project.js";
+import { type DiskFile, markSynced, scan, syncPlan } from "../assets/list.js";
+import type { AssetFile } from "../assets/files.js";
+import { DEFAULT_LOCK, readLock, writeLock } from "../assets/lock.js";
+import { assertFolder, assertNoLinks, type AssetsProject, assetsProject, cleanFolder, editProjectFile, loadAssets, requireAssets } from "../assets/project.js";
+import { assertFlags, changesHere, completeFolders, markSent, type Outgoing, settled } from "../assets/push.js";
 import { originOf, Repo, writeGitignore } from "../assets/repo.js";
 import { LocalState } from "../assets/state.js";
 import { AssetStore, type Comparison, names, type Progress, type Settings, type Source, type Storage, type Version } from "../assets/store.js";
@@ -21,7 +22,8 @@ export const ASSETS_HELP = `exwave assets: big files in versions
 
   assets add <folder>              Keep a folder in Exwave
   assets tag <tag> <path>…         Say what files are: a folder, a file or a pattern
-  assets push                      Send new and changed files: they are a new version
+  assets push                      Send what changed here: a new version, on top of the newest.
+                                   Asks when a colleague changed the same file
   assets pull [version]            Get the newest version, or one by its number (42) or name (1.4).
                                    In a Git repository, get the one in ${DEFAULT_LOCK}, which
                                    goes with the current commit: pull latest gets the newest
@@ -33,7 +35,10 @@ Flags:
   --name <name>                    push: name the version, such as 1.4
   --dry-run                        push: say what would be sent, send nothing
   --force                          pull: replace files you changed here (only if Exwave has your
-                                   content). push: yours count, also when someone pushed since
+                                   content). push: when a colleague changed the same file, yours
+                                   counts, without a question
+  --complete                       push, on a build machine: these folders are complete, so files
+                                   that are not in them go
   --yes                            Do not ask
 
 Only your team gets these files. Players get the ones with a tag that [access] in ${PROJECT_FILE}
@@ -48,6 +53,8 @@ export interface AssetsFlags extends TaskFlags {
   force?: boolean;
   yes?: boolean;
   versions?: boolean;
+  /** The folders here are complete, as on a build machine: files that are not here go. */
+  complete?: boolean;
   /** A name for the version, such as 1.4. */
   name?: string;
   /** The person agrees to undo what was changed in Nexus. */
@@ -103,22 +110,6 @@ function show(ctx: Context, paths: string[], mark = " "): void {
   if (paths.length > 10) u.line(`${mark} and ${paths.length - 10} more`);
 }
 
-function showChanges(ctx: Context, c: Changes): void {
-  show(ctx, c.added, "+");
-  show(ctx, c.changed, "~");
-  show(ctx, c.removed, "-");
-}
-
-const summary = (c: Changes) =>
-  [
-    [c.added.length, "added"],
-    [c.changed.length, "changed"],
-    [c.removed.length, "removed"],
-  ]
-    .filter(([n]) => n)
-    .map(([n, what]) => `${n} ${what}`)
-    .join(", ");
-
 interface Work {
   p: AssetsProject;
   state: LocalState;
@@ -126,40 +117,82 @@ interface Work {
 }
 
 function start(ctx: Context, p: AssetsProject): Work {
-  return { p, state: LocalState.open(p.root), repo: Repo.open(p.root, ctx.env, ctx.cwd) };
+  return { p, state: LocalState.open(p.root, p.config.game ?? ""), repo: Repo.open(p.root, ctx.env, ctx.cwd) };
 }
 
-interface Listed extends Work {
-  before: AssetFile[];
+const CHOOSE = "exwave assets push asks which one to keep.";
+
+/** What a push or a deployment sends from this disk. */
+interface Sending extends Work, Outgoing {
   disk: Map<string, DiskFile>;
-  changes: Changes;
 }
 
-const CHOOSE = "To keep yours: exwave assets push --force. To take the other one: delete yours, then exwave assets pull.";
-
-/** The list with this disk's changes. Stops when a file changed here and in the list, in two ways. */
-async function readChanges(ctx: Context, w: Work, force = false): Promise<Listed> {
+async function readChanges(ctx: Context, w: Work, flags: AssetsFlags): Promise<Sending> {
+  assertFlags(flags);
   const u = ui(ctx.out);
-  const before = readManifest(w.p.list) ?? [];
   const reading = u.spinner("Reading the assets folders");
   const { files: disk, links } = await scan(w.p, w.state).finally(() => reading.stop());
   for (const path of links) u.warn(`Left out ${path}: it is a link, not a file.`);
-  const changes = listChanges(w.p, before, disk, w.state);
-  if (changes.conflicts.length > 0 && !force) {
-    w.state.save();
-    throw new CliError(`${names(changes.conflicts.map((path) => ({ path })))} changed here and in the version you got. ${CHOOSE}`, EXIT.conflict);
-  }
-  return { ...w, before, disk, changes };
+  if (disk.size === 0 && w.state.syncedPaths().length === 0) throw new CliError(`There are no files to push in ${w.p.folders.map((f) => f || w.p.single).join(", ")}.`, EXIT.usage);
+  const change = flags.complete ? completeFolders(w.p, disk) : changesHere(w.p, disk, w.state);
+  return { ...w, disk, change, theirs: new Map() };
 }
 
-/** Remembers that this disk is in step with a version. In a Git repository, says it in the lock file too. */
-function pushed(l: Listed, version: Version): boolean {
-  const { changes, state, p } = l;
-  markSynced(state, changes.files, l.disk);
-  state.version = version.number;
+/** Lists what is about to be sent, compared with what this computer had. */
+function showChanges(ctx: Context, s: Sending): void {
+  if (s.change.replace) return;
+  show(ctx, s.change.files.filter((f) => s.state.synced(f.path) === undefined).map((f) => f.path), "+");
+  show(ctx, s.change.files.filter((f) => s.state.synced(f.path) !== undefined).map((f) => f.path), "~");
+  show(ctx, s.change.removed.map((f) => f.path), "-");
+}
+
+/** Makes the version, then brings this disk in step with what the person chose. */
+async function send(ctx: Context, store: AssetStore, s: Sending, flags: AssetsFlags): Promise<{ version: Version; sent: AssetFile[]; origin: ReturnType<typeof originOf> }> {
+  const { state, p } = s;
+  const u = ui(ctx.out);
+  const origin = originOf(p, s.repo);
+  const words = { ...origin, ...(flags.name === undefined ? {} : { name: flags.name }) };
+  const bar = progress(ctx);
+  const { version, sent } = await settled(ctx, s, { force: flags.force, ask: !flags.yes }, () => store.register(s.change, words, sourceOf(s, s.disk), bar.start)).finally(bar.stop);
+  showChanges(ctx, s);
+  markSent(state, s.change, s.disk);
   state.save();
-  writeManifest(p.list, changes.files);
-  return lock(l, version.number);
+  await placeTheirs(ctx, store, s);
+  // A version that builds on others' changes: this disk does not have them yet.
+  const behind = !s.change.replace && version.number !== state.version && (s.change.merge !== undefined || (version.based_on ?? undefined) !== state.version);
+  if (!behind) state.version = version.number;
+  state.save();
+  u.ok(`Version ${called(version)} is in Exwave: ${count(version.file_count)}, ${sent.length > 0 ? `${count(sent.length)} sent (${formatBytes(total(sent))})` : "nothing new to send"}`);
+  if (lock(s, version.number)) u.line(`Commit ${p.lockName}: it names the version that goes with your code.`);
+  if (version.on_branch) u.line(`This version stays on ${origin.branch ? `the Git branch ${origin.branch}` : "its Git branch"} until you merge it.`);
+  if (behind) u.line(`It can have changes from others that are not on this computer. Get them with ${u.c.code("exwave assets pull")}`);
+  return { version, sent, origin };
+}
+
+/** Puts the files here for which the person took the colleague's side. */
+async function placeTheirs(ctx: Context, store: AssetStore, s: Sending): Promise<void> {
+  const { state, disk, theirs } = s;
+  if (theirs.size === 0) return;
+  const { untouched, place } = writer(s, disk);
+  const wanted: AssetFile[] = [];
+  const saved: string[] = [];
+  for (const [path, f] of theirs) {
+    if (f) wanted.push(f);
+    else if (await untouched(path)) {
+      const here = disk.get(path);
+      if (here) {
+        assertNoLinks(s.p, here.file);
+        rmSync(here.file);
+      }
+      state.setSynced(path, undefined);
+    } else saved.push(path);
+  }
+  const nowhere = await store.download(wanted, () => state.temp(), async (f, temp) => {
+    if (!(await place(f, temp))) saved.push(f.path);
+  });
+  theirs.clear();
+  if (saved.length > 0) ui(ctx.out).warn(`Kept ${names(saved.map((path) => ({ path })))}: you saved it in the meantime.`);
+  if (nowhere.length > 0) ui(ctx.out).warn(`Exwave does not have ${names(nowhere)} any more.`);
 }
 
 /** The lock file names versions of the project's own game, not of another one an env points at. */
@@ -167,7 +200,8 @@ const ownGame = (config: Config) => config.project?.game !== undefined && config
 
 /** True when the lock file changed, and should be committed. */
 function lock(w: Work, version: number): boolean {
-  return w.repo !== undefined && ownGame(w.p.config) && writeLock(w.p.lock, { game: w.p.config.project!.game!, version });
+  // Without Git, only when the project has the file already: other tools can carry it too.
+  return (w.repo !== undefined || existsSync(w.p.lock)) && ownGame(w.p.config) && writeLock(w.p.lock, { game: w.p.config.project!.game!, version });
 }
 
 /** Finds a content on this computer. */
@@ -199,52 +233,46 @@ function progress(ctx: Context): { start: (missing: { files: number }) => Progre
   };
 }
 
-async function register(ctx: Context, store: AssetStore, files: AssetFile[], origin: Parameters<AssetStore["register"]>[1], source: Source): Promise<{ version: Version; sent: AssetFile[] }> {
-  const p = progress(ctx);
-  try {
-    return await store.register(files, origin, source, p.start);
-  } finally {
-    p.stop();
-  }
-}
-
-/** Sends this disk's list as a version. */
-async function pushList(ctx: Context, store: AssetStore, l: Listed, name: string | undefined): Promise<{ version: Version; sent: AssetFile[]; origin: ReturnType<typeof originOf> }> {
-  const origin = originOf(l.p, l.repo);
-  const r = await register(ctx, store, l.changes.files, { ...origin, ...(name === undefined ? {} : { name }) }, sourceOf(l, l.disk));
-  return { ...r, origin };
-}
-
 async function push(ctx: Context, flags: AssetsFlags): Promise<void> {
   const u = ui(ctx.out);
   await firstFolder(ctx, flags, false);
   const p = requireAssets(ctx, flags);
-  const l = await readChanges(ctx, start(ctx, p), flags.force);
-  const { files } = l.changes;
-  if (files.length === 0 && l.before.length === 0) throw new CliError(`There are no files to push in ${p.folders.map((f) => f || p.single).join(", ")}.`, EXIT.usage);
+  const s = await readChanges(ctx, start(ctx, p), flags);
+  s.state.save();
   const store = await openStore(ctx, p.config, flags);
   u.info(`Pushing assets to ${targetName(p.config)}`);
   if (flags.dryRun) {
-    l.state.save();
-    showChanges(ctx, l.changes);
-    const send = (await store.storage()) ? (await store.compare({ files })).to_send : { files: files.length, bytes: total(files) };
-    if (ctx.out.json) return printJson(ctx.out, { files: files.length, to_send: send, dry_run: true });
-    return u.info(`Would send ${count(send.files)} (${formatBytes(send.bytes)}). Nothing was changed.`);
+    const { files } = s.change;
+    const storage = await store.storage();
+    if (storage) await followBranch(s, store);
+    const missing = storage ? (await settled(ctx, s, { force: flags.force, ask: false }, () => store.compare(s.change))).to_send : { files: files.length, bytes: total(files) };
+    if (ctx.out.json) return printJson(ctx.out, { files: s.disk.size, to_send: missing, dry_run: true });
+    showChanges(ctx, s);
+    return u.info(`Would send ${count(missing.files)} (${formatBytes(missing.bytes)}). Nothing was changed.`);
   }
   await ensureStorage(ctx, store, flags);
-  if (!flags.force) {
-    const [newest] = await store.versions(1);
-    if (newest && newest.number > (l.state.version ?? 0)) {
-      const who = newest.author ? ` by ${newest.author}` : "";
-      throw new CliError(`Version ${newest.number} was pushed${who} since you last got the files. Get it first, your changes stay: exwave assets pull latest`, EXIT.conflict);
-    }
-  }
-  const { version, sent } = await pushList(ctx, store, l, flags.name);
-  const locked = pushed(l, version);
-  if (ctx.out.json) return printJson(ctx.out, { version: version.number, name: version.name ?? null, files: files.length, bytes: total(files), sent: sent.length, sent_bytes: total(sent) });
-  showChanges(ctx, l.changes);
-  u.ok(`Version ${called(version)} is in Exwave: ${count(files.length)}, ${sent.length > 0 ? `${count(sent.length)} sent (${formatBytes(total(sent))})` : "nothing new to send"}`);
-  if (locked) u.line(`Commit ${p.lockName}: it names the version that goes with your code.`);
+  await followBranch(s, store);
+  const { version, sent } = await send(ctx, store, s, flags);
+  if (ctx.out.json) printJson(ctx.out, { version: version.number, name: version.name ?? null, files: version.file_count, bytes: version.total_bytes, sent: sent.length, sent_bytes: total(sent) });
+}
+
+/** Writes and deletes files here, never one the person saved since the folders were read. */
+function writer({ p, state }: Work, disk: Map<string, DiskFile>) {
+  const untouched = async (path: string): Promise<boolean> => {
+    const here = disk.get(path);
+    if (!here) return !existsSync(join(p.base, path));
+    return existsSync(here.file) && (await state.hash(path, here.file)).sha256 === here.sha256;
+  };
+  const place = async (f: AssetFile, temp: string): Promise<boolean> => {
+    const file = disk.get(f.path)?.file ?? join(p.base, f.path);
+    assertNoLinks(p, file);
+    if (!(await untouched(f.path))) return false;
+    if (existsSync(file) && !statSync(file).isFile()) throw new CliError(`${f.path} is a file in this version, and a folder here. Move the folder, then run exwave assets pull.`, EXIT.conflict);
+    state.place(temp, file);
+    state.setSynced(f.path, f.sha256);
+    return true;
+  };
+  return { untouched, place };
 }
 
 interface Synced {
@@ -257,10 +285,10 @@ interface Synced {
 }
 
 /**
- * Brings the assets folders in step with a list. A file the person changed stays, and a
- * content that Exwave does not have is kept in .exwave/ before its file is replaced.
+ * Brings the assets folders in step with a version. A file the person changed stays, and so
+ * does one whose content Exwave does not have.
  */
-async function sync(ctx: Context, w: Work, store: () => Promise<AssetStore>, listed: AssetFile[], opts: { explicit: boolean; force?: boolean }): Promise<Synced> {
+async function sync(ctx: Context, w: Work, store: () => Promise<AssetStore>, listed: AssetFile[], opts: { force?: boolean }): Promise<Synced> {
   const u = ui(ctx.out);
   const { p, state } = w;
   const reading = u.spinner("Reading the assets folders");
@@ -268,11 +296,7 @@ async function sync(ctx: Context, w: Work, store: () => Promise<AssetStore>, lis
   const plan = syncPlan(p, listed, disk, state);
   const want = new Map(listed.map((f) => [f.path, f]));
   if (plan.outside.length > 0) u.warn(`Left out ${names(plan.outside.map((path) => ({ path })))}: not in an assets folder of ${PROJECT_FILE}.`);
-  // Without a history here, a file that differs from the list counts as the person's own.
-  if (!state.started) state.start();
-  for (const path of plan.own) if (want.has(path) && state.synced(path) === undefined) state.setSynced(path, want.get(path)!.sha256);
-
-  const write = opts.explicit ? [...plan.write, ...plan.deleted] : plan.write;
+  const { write } = plan;
   if (opts.force && plan.own.length + plan.conflicts.length > 0) {
     const mine = [...plan.own, ...plan.conflicts].map((path) => disk.get(path)!);
     const stored = await (await store()).stored(mine);
@@ -294,23 +318,7 @@ async function sync(ctx: Context, w: Work, store: () => Promise<AssetStore>, lis
   plan.own.push(...only);
 
   const result: Synced = { downloaded: [], removed: [], own: plan.own, conflicts: plan.conflicts, nowhere: [] };
-  /** The person may have saved the file while others were downloaded. */
-  const untouched = async (path: string) => {
-    const here = disk.get(path);
-    if (!here) return !existsSync(join(p.base, path));
-    return existsSync(here.file) && (await state.hash(path, here.file)).sha256 === here.sha256;
-  };
-  const place = async (f: AssetFile, temp: string) => {
-    const file = disk.get(f.path)?.file ?? join(p.base, f.path);
-    assertNoLinks(p, file);
-    if (!(await untouched(f.path))) {
-      result.own.push(f.path);
-      return;
-    }
-    if (existsSync(file) && !statSync(file).isFile()) throw new CliError(`${f.path} is a file in the list, and a folder here. Move the folder, then run exwave assets pull.`, EXIT.conflict);
-    state.place(temp, file);
-    state.setSynced(f.path, f.sha256);
-  };
+  const { untouched, place } = writer(w, disk);
   for (const f of plan.remove) {
     if (only.has(f.path) || !(await untouched(f.path))) continue;
     assertNoLinks(p, f.file);
@@ -328,8 +336,7 @@ async function sync(ctx: Context, w: Work, store: () => Promise<AssetStore>, lis
         download,
         () => state.temp(),
         async (f, temp) => {
-          await place(f, temp);
-          result.downloaded.push(f);
+          (await place(f, temp)) ? result.downloaded.push(f) : result.own.push(f.path);
           done++;
           spin.update(text());
         },
@@ -347,39 +354,82 @@ async function sync(ctx: Context, w: Work, store: () => Promise<AssetStore>, lis
   return result;
 }
 
-function showSync(ctx: Context, r: Synced, files: number, explicit: boolean): void {
+function showSync(ctx: Context, r: Synced, files: number): void {
   const u = ui(ctx.out);
   if (r.downloaded.length > 0) u.ok(`Downloaded ${count(r.downloaded.length)} (${formatBytes(total(r.downloaded))})`);
   if (r.removed.length > 0) u.ok(`Removed ${count(r.removed.length)} that ${r.removed.length === 1 ? "is" : "are"} not in this version`);
   if (r.conflicts.length > 0) {
     u.warn(`Kept your version of ${names(r.conflicts.map((path) => ({ path })))}, which also changed in the version you got. ${CHOOSE}`);
   }
-  if (explicit && r.own.length > 0) u.info(`Kept ${count(r.own.length)} you changed here: ${names(r.own.map((path) => ({ path })))}`);
+  if (r.own.length > 0) u.info(`Kept ${count(r.own.length)} you changed here: ${names(r.own.map((path) => ({ path })))}`);
   if (r.nowhere.length > 0) {
     u.warn(`Exwave does not have ${names(r.nowhere)} any more.`);
   }
-  if (explicit && r.downloaded.length + r.removed.length + r.own.length + r.conflicts.length + r.nowhere.length === 0) u.ok(`Nothing to download: all ${count(files)} are here`);
+  if (r.downloaded.length + r.removed.length + r.own.length + r.conflicts.length + r.nowhere.length === 0) u.ok(`Nothing to download: all ${count(files)} are here`);
 }
-
-const allowed = (e: unknown) => !(e instanceof CliError && e.exitCode === EXIT.forbidden);
 
 /**
  * `pull` on a game server: the live version, with a key that only reads game files. Without
  * exwave.toml, the files go below the current folder.
  */
 async function pullGameFiles(ctx: Context, config: Config, project: AssetsProject | undefined, store: AssetStore, ref: string | undefined, flags: AssetsFlags): Promise<void> {
-  const state = LocalState.open(config.root);
+  const state = LocalState.open(config.root, config.game ?? "");
   const before = state.syncedPaths();
   const { version, files } = await store.gameFiles(ref, before.map((path) => state.synced(path)!));
   // Read only the folders the files are in, not everything around them.
   const paths = [...files.map((f) => f.path), ...before];
   const folders = paths.some((path) => !path.includes("/")) ? [""] : [...new Set(paths.map((path) => path.split("/")[0]!))];
-  const p = project ?? { config, root: config.root, base: config.root, folders, single: undefined, list: listFile(config.root), lock: join(config.root, DEFAULT_LOCK), lockName: DEFAULT_LOCK };
+  const p = project ?? { config, root: config.root, base: config.root, folders, single: undefined, lock: join(config.root, DEFAULT_LOCK), lockName: DEFAULT_LOCK };
   ui(ctx.out).info(`Getting version ${version} from ${targetName(config)}`);
-  const r = await sync(ctx, { p, state, repo: undefined }, async () => store, files, { explicit: true, force: flags.force });
-  showSync(ctx, r, files.length, true);
+  const r = await sync(ctx, { p, state, repo: undefined }, async () => store, files, { force: flags.force });
+  showSync(ctx, r, files.length);
   if (ctx.out.json) printJson(ctx.out, { version, files: files.length, downloaded: r.downloaded.length, downloaded_bytes: total(r.downloaded), removed: r.removed.length, kept: [...r.own, ...r.conflicts], missing: r.nowhere.map((f) => f.path) });
   if (r.nowhere.length > 0) throw new CliError(`${count(r.nowhere.length)} of ${files.length} could not be downloaded.`, EXIT.notFound);
+}
+
+const lockedVersions = (w: Work) => (ownGame(w.p.config) ? readLock(w.p.lock, w.p.config.game!) : []);
+
+/** A version, or undefined when there is none (any more). */
+async function find(store: AssetStore, ref: string | number): Promise<Version | undefined> {
+  try {
+    return await store.version(String(ref));
+  } catch (e) {
+    if (e instanceof CliError && e.apiError?.code === "version_not_found") return undefined;
+    throw e;
+  }
+}
+
+/**
+ * The version in the lock file. A Git merge can leave two: when both are the team's, the
+ * higher one has the other's files. When one was made on a branch, only a push joins them.
+ */
+async function lockedVersion(w: Work, store: AssetStore): Promise<string | undefined> {
+  const versions = lockedVersions(w);
+  if (versions.length < 2) return versions[0]?.toString();
+  for (const v of versions) {
+    if ((await find(store, v))?.on_branch) throw new CliError(`${w.p.lockName} names two versions after a Git merge, ${versions.join(" and ")}. Join them with: exwave assets push`, EXIT.conflict);
+  }
+  return String(Math.max(...versions));
+}
+
+/**
+ * Follows the Git branch. Work on a branch builds on the version in the lock file and stays
+ * apart. Once the branch is merged in Git, the next push brings its files to everyone.
+ */
+async function followBranch(s: Sending, store: AssetStore): Promise<void> {
+  if (!s.repo || !ownGame(s.p.config)) return;
+  const { change } = s;
+  const [ours, other] = lockedVersions(s);
+  const apart = async (v: number | undefined) => v !== undefined && Boolean((await find(store, v))?.on_branch);
+  if (!s.repo.onOwnBranch()) {
+    if (await apart(other)) change.merge = other;
+    else if (await apart(ours)) change.merge = ours;
+  } else if (ours === undefined) {
+    const newest = await find(store, "latest");
+    if (newest) change.based_on = newest.number;
+  } else if (other === undefined) change.based_on = ours;
+  else if ((await apart(ours)) || (await apart(other))) Object.assign(change, { based_on: ours, merge: other });
+  else change.based_on = Math.max(ours, other);
 }
 
 async function pull(ctx: Context, ref: string | undefined, flags: AssetsFlags): Promise<void> {
@@ -388,23 +438,22 @@ async function pull(ctx: Context, ref: string | undefined, flags: AssetsFlags): 
   const p = requireAssets(ctx, flags);
   const w = start(ctx, p);
   const store = await openStore(ctx, p.config, flags);
-  const locked = !ref && w.repo && ownGame(p.config) ? readLock(p.lock) : undefined;
-  const asked = ref === "latest" ? undefined : (ref ?? (locked?.game === p.config.project!.game ? String(locked!.version) : undefined));
-  let number: number | undefined;
+  const asked = ref ?? (await lockedVersion(w, store)) ?? "latest";
+  let version: Version;
   try {
-    number = asked ? (await store.version(asked)).number : (await store.versions(1))[0]?.number;
+    version = await store.version(asked);
   } catch (e) {
-    if (allowed(e)) throw e;
-    return pullGameFiles(ctx, p.config, p, store, asked, flags);
+    if (e instanceof CliError && e.exitCode === EXIT.forbidden) return pullGameFiles(ctx, p.config, p, store, asked === "latest" ? undefined : asked, flags);
+    if (asked === "latest" && e instanceof CliError && e.apiError?.code === "version_not_found") throw new CliError("Nothing was pushed for this game yet. Send your files with: exwave assets push", EXIT.notFound);
+    throw e;
   }
-  if (number === undefined) throw new CliError("Nothing was pushed for this game yet. Send your files with: exwave assets push", EXIT.notFound);
+  const { number } = version;
   const listed = (await store.versionFiles(number)).map(({ path, sha256, size }) => ({ path, sha256, size }));
   ui(ctx.out).info(`Getting version ${number} from ${targetName(p.config)}`);
-  const r = await sync(ctx, w, async () => store, listed, { explicit: true, force: flags.force });
+  const r = await sync(ctx, w, async () => store, listed, { force: flags.force });
   w.state.version = number;
   w.state.save();
-  writeManifest(p.list, listed);
-  showSync(ctx, r, listed.length, true);
+  showSync(ctx, r, listed.length);
   if (lock(w, number)) ui(ctx.out).ok(`${p.lockName} now names version ${number}`);
   if (ctx.out.json) {
     printJson(ctx.out, {
@@ -486,8 +535,6 @@ async function add(ctx: Context, given: string[], flags: AssetsFlags): Promise<v
   const w = start(ctx, p);
   if (moved !== undefined) {
     const move = (path: string) => `${moved}/${path}`;
-    const listed = readManifest(p.list);
-    if (listed) writeManifest(p.list, listed.map((f) => ({ ...f, path: move(f.path) })));
     w.state.movePaths(move);
     w.state.save();
   }
@@ -552,16 +599,15 @@ async function ls(ctx: Context, ref: string | undefined, flags: AssetsFlags): Pr
     return;
   }
   const w = start(ctx, p);
-  const listed = new Map((readManifest(p.list) ?? []).map((f) => [f.path, f]));
   const { files: disk } = await scan(p, w.state);
   w.state.save();
-  const rows = [...new Set([...listed.keys(), ...disk.keys()])].sort().map((path) => {
-    const [was, here] = [listed.get(path), disk.get(path)];
-    return { path, size: (here ?? was)!.size, state: !here ? "not here" : !was ? "new" : here.sha256 === was.sha256 ? "" : "changed" };
+  const rows = [...new Set([...w.state.syncedPaths(), ...disk.keys()])].sort().map((path) => {
+    const [had, here] = [w.state.synced(path), disk.get(path)];
+    return { path, size: here?.size ?? null, state: !here ? "not here" : had === undefined ? "new" : here.sha256 === had ? "" : "changed" };
   });
   if (out.json) return printJson(out, { data: rows.map((r) => ({ ...r, state: r.state || "listed" })) });
   if (rows.length === 0) return out.err("No files yet in the assets folders.");
-  for (const line of table([["PATH", "SIZE", ""], ...rows.map((r) => [r.path, formatBytes(r.size), r.state])])) out.out(line.trimEnd());
+  for (const line of table([["PATH", "SIZE", ""], ...rows.map((r) => [r.path, r.size === null ? "" : formatBytes(r.size), r.state])])) out.out(line.trimEnd());
 }
 
 /** `exwave assets add|tag|push|pull|ls`. */
@@ -650,6 +696,9 @@ export interface AssetsDeployment {
   run(): Promise<void>;
 }
 
+/** What the person agreed to, to notice when it is not the same any more. */
+const seen = (c: Comparison) => JSON.stringify([c.changed, c.files, c.access, c.undoes ?? []]);
+
 function showComparison(ctx: Context, c: Comparison): void {
   const u = ui(ctx.out);
   const parts = [
@@ -684,11 +733,11 @@ export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Pro
   const u = ui(ctx.out);
   await firstFolder(ctx, flags, true);
   const p = requireAssets(ctx, flags);
-  const l = await readChanges(ctx, start(ctx, p));
-  l.state.save();
-  const { files } = l.changes;
+  const s = await readChanges(ctx, start(ctx, p), flags);
+  s.state.save();
   const store = await openStore(ctx, p.config, flags);
   await ensureStorage(ctx, store, flags);
+  await followBranch(s, store);
   const settings = settingsOf(p.config);
 
   let undo = false;
@@ -707,8 +756,10 @@ export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Pro
     undo = true;
   };
 
-  const compareAndAsk = async (): Promise<Comparison> => {
-    const c = await store.compare({ files, ...settings });
+  let version: Version | undefined;
+  /** The files on this disk before they are sent, then the version made from them. */
+  const compare = () => (version ? store.compare({ version: version.number, ...settings }) : settled(ctx, s, { ask: !flags.yes }, () => store.compare({ ...s.change, ...settings })));
+  const compareAndAsk = async (c: Comparison): Promise<Comparison> => {
     if (!c.changed) return c;
     showComparison(ctx, c);
     await askToUndo(c);
@@ -719,27 +770,38 @@ export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Pro
     return c;
   };
 
-  let compared = await compareAndAsk();
+  let compared = await compareAndAsk(await compare());
   return {
     async run() {
       const live = (version: number, changed: boolean, id?: string) => {
         if (ctx.out.json) printJson(ctx.out, { version, changed, deployment: id ?? null, files: compared.files });
-        else u.ok(`Assets version ${version} is ${changed ? "" : "already "}live: ${count(files.length)}, ${formatBytes(total(files))}`);
+        else u.ok(`Assets version ${version} is ${changed ? "" : "already "}live: ${count(compared.files.total)}`);
       };
-      if (!compared.changed && compared.live?.version && flags.name === undefined) return live(compared.live.version, false);
-      const { version, origin } = await pushList(ctx, store, l, flags.name);
-      pushed(l, version);
+      const already = () => !compared.changed && compared.live?.version && flags.name === undefined;
+      if (already()) {
+        await placeTheirs(ctx, store, s);
+        s.state.save();
+        return live(compared.live!.version!, false);
+      }
+      const made = await send(ctx, store, s, flags);
+      version = made.version;
+      // A colleague can push between the comparison and this version, which then has their files too.
+      const now = await compare();
+      if (seen(now) !== seen(compared)) {
+        u.warn("A colleague pushed in the meantime. Here is the new comparison:");
+        compared = await compareAndAsk(now);
+      }
+      const { message, ...words } = made.origin;
       for (let round = 0; ; round++) {
         try {
-          const { message, ...words } = origin;
           const d = await store.deploy({ version: version.number, ...settings, expected_live: compared.live?.id ?? null, ...(undo ? { undo_nexus_changes: true as const } : {}), ...words });
           return live(d.version, d.id !== compared.live?.id, d.id);
         } catch (e) {
           const code = e instanceof CliError ? e.apiError?.code : undefined;
           if ((code !== "live_changed" && code !== "undoes_nexus_changes") || round === 2) throw e;
           u.warn("Something was changed in the meantime. Here is the new comparison:");
-          compared = await compareAndAsk();
-          if (!compared.changed && compared.live?.version && flags.name === undefined) return live(compared.live.version, false);
+          compared = await compareAndAsk(await compare());
+          if (already()) return live(compared.live!.version!, false);
         }
       }
     },

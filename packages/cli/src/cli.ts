@@ -44,7 +44,7 @@ Start here:
                                 Deploy what exwave.toml declares (asks before files or servers change)
   logs [--since 1h] [--level error] [--player <id>] [--server <name>] [--fleet <name>]
                                 Follow the game's logs (--since or --no-follow: past lines)
-  assets add | tag | push | pull | resolve | ls
+  assets add | tag | push | pull | ls
                                 Big files in versions, next to your Git commits
   server init | build | deploy  Your game server: a Dockerfile, its image, and its fleet
   db open | url | connect       The game's database: tables in Nexus, connection URL, psql
@@ -151,6 +151,8 @@ More, one command per API operation: exwave api logs --help`,
 
   --tag <name>                 Server: the image tag (default: from git describe --tags)
   --name <name>                Assets: name the version, such as 1.4
+  --complete                   Assets, on a build machine: the folders here are complete, so
+                               files that are not in them go
   --undo-nexus-changes         Assets: also undo what was changed in Nexus (--yes does not)
   --yes                        Do not ask before files go live or the server rollout
   --immediate                  Server: stop running sessions now (default: when each one ends)
@@ -203,6 +205,7 @@ function parse(argv: string[]) {
       tag: { type: "string" },
       name: { type: "string" },
       "undo-nexus-changes": { type: "boolean" },
+      complete: { type: "boolean" },
       image: { type: "string" },
       immediate: { type: "boolean" },
       build: { type: "string" },
@@ -364,6 +367,7 @@ export async function main(
           tag: v.tag,
           name: v.name,
           undoNexusChanges: v["undo-nexus-changes"],
+          complete: v.complete,
           location: v.location,
           yes: v.yes,
           immediate: v.immediate,
@@ -378,6 +382,7 @@ export async function main(
           force: v.force,
           yes: v.yes,
           versions: v.versions,
+          complete: v.complete,
           name: v.name,
         });
         return 0;

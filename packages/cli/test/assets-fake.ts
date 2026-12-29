@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { AssetFile } from "../src/assets/manifest.js";
-import { API, type Call, P1 } from "./helpers.js";
+import type { AssetFile } from "../src/assets/files.js";
+import { API, type Call } from "./helpers.js";
 
 export const sha = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
 export const file = (path: string, text: string): AssetFile => ({ path, sha256: sha(text), size: Buffer.byteLength(text) });
@@ -11,6 +11,9 @@ interface FakeVersion {
   number: number;
   name?: string;
   files: AssetFile[];
+  based_on?: number | null;
+  merged?: number | null;
+  on_branch?: boolean;
   branch?: string;
   commit?: string;
   message?: string;
@@ -33,7 +36,6 @@ export class FakeAssets {
   readonly contents = new Map<string, Buffer>();
   readonly arrived = new Map<string, Buffer>();
   readonly versions: FakeVersion[] = [];
-  readonly branches = new Map<string, number>();
   readonly deployments: FakeDeployment[] = [];
   readonly calls: Call[] = [];
   enabled = true;
@@ -44,6 +46,8 @@ export class FakeAssets {
   serverKey = false;
   /** Runs before a deployment is made, to let something else go live first. */
   beforeDeploy?: () => void;
+  /** Runs after a comparison, to let a colleague push first. */
+  beforeVersion?: () => void;
   /** What a deployment would undo of the changes made in Nexus. */
   undoes: { kind: string; tag: string | null; files: number; examples: string[]; message: string }[] = [];
   private links = new Map<string, { sha256: string; size: number }>();
@@ -82,8 +86,43 @@ export class FakeAssets {
     this.contents.set(sha(text), Buffer.from(text));
   }
   private find(ref: string): FakeVersion | undefined {
+    if (ref === "latest") return [...this.versions].reverse().find((v) => !v.on_branch);
     return this.versions.find((v) => String(v.number) === ref || v.name === ref);
   }
+  /** The list after a push's changes, or the files that somebody else changed too. */
+  private apply(body: any): { base: FakeVersion | undefined; files: AssetFile[]; conflicts: object[] } {
+    const base = this.find(String(body.based_on ?? "latest"));
+    const list = new Map((base?.files ?? []).map((f) => [f.path, f]));
+    const conflicts: object[] = [];
+    const own = new Set([...(body.files ?? []), ...(body.removed ?? [])].map((f: { path: string }) => f.path));
+    const set = (path: string, was: string | null | undefined, f: AssetFile | undefined) => {
+      const now = list.get(path);
+      if (was !== undefined && (now?.sha256 ?? null) !== was && now?.sha256 !== f?.sha256) {
+        // Who did it: the last version whose list has another content for this path than the one before.
+        const at = (v: FakeVersion | undefined) => v?.files.find((x) => x.path === path)?.sha256;
+        const by = [...this.versions].reverse().find((v) => at(v) !== at(this.find(String(v.based_on))));
+        conflicts.push({ path, change: !now ? "removed" : was ? "changed" : "added", version: by?.number, author: by?.author ?? null, was, now: now ? { sha256: now.sha256, size: now.size } : null, yours: f ? { sha256: f.sha256, size: f.size } : null });
+      } else if (f) list.set(path, f);
+      else list.delete(path);
+    };
+    if (body.merge !== undefined) {
+      const from = this.find(String(body.merge))!;
+      // Where the branch left: the last version of its line that is also below the base.
+      const line = (v: FakeVersion | undefined): number[] => (v ? [v.number, ...line(this.find(String(v.based_on)))] : []);
+      const below = new Set([...line(base), ...line(base).map((n) => this.find(String(n))!.merged)]);
+      const start = this.find(String(line(from).find((n) => below.has(n))));
+      const [then, there] = [start?.files ?? [], from.files].map((fs) => new Map(fs.map((f) => [f.path, f])));
+      for (const path of new Set([...then!.keys(), ...there!.keys()])) {
+        const [a, b] = [then!.get(path), there!.get(path)];
+        if (a?.sha256 !== b?.sha256 && !own.has(path)) set(path, a?.sha256 ?? null, b);
+      }
+    }
+    for (const folder of body.replace ?? []) for (const path of [...list.keys()]) if (folder === "." || path.startsWith(`${folder}/`)) list.delete(path);
+    for (const { path, sha256, size, was } of body.files ?? []) set(path, was, { path, sha256, size });
+    for (const { path, was } of body.removed ?? []) set(path, was, undefined);
+    return { base, files: [...list.values()].sort((a, b) => (a.path < b.path ? -1 : 1)), conflicts };
+  }
+  private changedToo = (conflicts: object[]) => this.error(409, "files_changed", { conflict_count: conflicts.length, conflicts: conflicts.slice(0, 1000) });
   posts(path: string): Call[] {
     return this.calls.filter((c) => c.method === "POST" && c.url === path);
   }
@@ -182,18 +221,20 @@ export class FakeAssets {
       return Response.json({ data: body.sha256.map((s: string) => (this.contents.has(s) ? { sha256: s, size: 1, url: `https://storage.test/${s}`, expires_at: "" } : { sha256: s, error: { code: "not_found" } })) });
     }
     if (path === "/versions" && method === "POST") {
-      const files = body.files as AssetFile[];
+      const { base, files, conflicts } = this.apply(body);
+      if (conflicts.length > 0) return this.changedToo(conflicts);
       const missing = files.filter((f) => !this.contents.has(f.sha256));
       if (missing.length > 0) return this.error(409, "contents_missing", { missing_count: missing.length, missing: missing.slice(0, 1000) });
-      const taken = body.name && this.versions.find((x) => x.name === body.name && JSON.stringify(x.files) !== JSON.stringify(files));
+      const same = base && JSON.stringify(base.files) === JSON.stringify(files) && body.merge === undefined;
+      const taken = body.name && this.versions.find((x) => x.name === body.name && !(same && x === base));
       if (taken) return this.error(409, "version_name_taken", { version: taken.number });
-      let v = [...this.versions].reverse().find((x) => JSON.stringify(x.files) === JSON.stringify(files));
-      if (v && body.name && v.name && v.name !== body.name) v = undefined;
-      if (v && body.name) v.name = body.name;
-      const known = Boolean(v);
-      if (!v) this.versions.push((v = { ...body, number: this.versions.length + 1 }));
-      if (body.branch) this.branches.set(body.branch, v!.number);
-      return Response.json(this.view(v!), { status: known ? 200 : 201 });
+      if (same && !(body.name && base.name && base.name !== body.name)) {
+        if (body.name) base.name = body.name;
+        return Response.json(this.view(base));
+      }
+      const { branch, commit, message, author, name, merge } = body;
+      this.versions.push({ branch, commit, message, author, name, files, merged: merge ?? null, based_on: base?.number ?? null, on_branch: body.based_on !== undefined, number: this.versions.length + 1 });
+      return Response.json(this.view(this.versions.at(-1)!), { status: 201 });
     }
     if (path === "/versions") return Response.json({ data: [...this.versions].reverse().slice(0, Number(url.searchParams.get("limit"))).map((v) => this.view(v)), next_cursor: null });
     const files = /^\/versions\/([^/]+)\/files$/.exec(path);
@@ -209,7 +250,15 @@ export class FakeAssets {
       const v = this.find(one[1]!);
       return v ? Response.json(this.view(v)) : this.error(404, "version_not_found");
     }
-    if (path === "/deployments/preview") return Response.json(this.compare(body.files ?? this.versions[body.version - 1]!.files, body));
+    if (path === "/deployments/preview") {
+      const { files, conflicts } = body.version ? { files: this.versions[body.version - 1]!.files, conflicts: [] } : this.apply(body);
+      if (conflicts.length > 0) return this.changedToo(conflicts);
+      const answer = this.compare(files, body);
+      const before = this.beforeVersion;
+      this.beforeVersion = undefined;
+      before?.();
+      return Response.json(answer);
+    }
     if (path === "/deployments") {
       const before = this.beforeDeploy;
       this.beforeDeploy = undefined;

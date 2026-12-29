@@ -125,14 +125,21 @@ exwave assets ls                           # what changed here (--versions: ever
 A push makes nothing live. Players only get a file that is live and has a tag, and `[access]`
 must open every tag the file has. All other files stay with your team.
 
-Exwave stores each content once per game, so a push sends only what changed. Hidden files are
+A push sends what changed on this computer, on top of the newest version, so nobody has to pull
+first. When a colleague changed the same file, it names the file, the version and the author, and
+asks which one to keep. Without a terminal it stops, and `--force` keeps yours. Hidden files are
 left out. `pull` never replaces a file whose content Exwave does not have.
+
+A build machine makes its folders from scratch. There, pass `--complete` to `exwave assets push`
+or `exwave deploy assets`: files that are not in these folders go. An empty folder is an error.
 
 Nothing here needs Git. In a Git repository, `push` and `pull` also write a small file,
 `exwave-assets.lock`, with the version's number. Commit it with your code: `exwave assets pull`
 then gets the version that goes with the current commit, and `exwave assets pull latest` the
-newest one. After a merge conflict in this file, run `exwave assets pull`: it takes the higher
-number. `exwave assets add` offers to put the folder in `.gitignore`, Unity's `.meta` files too.
+newest one. What you push on another branch stays there until you merge it in Git; the next push
+on the main branch then brings it to everyone. After a merge conflict in this file, run
+`exwave assets pull`, which says when a push is needed instead. `exwave assets add` offers to put
+the folder in `.gitignore`, Unity's `.meta` files too.
 
 On a game server, `exwave assets pull` gets the live files with a key made for game servers. It
 needs no `exwave.toml`: set `EXWAVE_API_KEY` and `EXWAVE_GAME`, and run it in the folder where

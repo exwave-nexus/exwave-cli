@@ -26,6 +26,7 @@ export interface DeployTaskFlags extends TaskFlags {
   /** A name for the assets version. */
   name?: string;
   undoNexusChanges?: boolean;
+  complete?: boolean;
   location?: string;
   yes?: boolean;
   immediate?: boolean;
@@ -81,7 +82,7 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
   const assetLines: string[] = [];
   if (wanted.includes("assets")) {
     const c = gather ? { ...ctx, out: { ...ctx.out, out: (l: string) => assetLines.push(l) } } : ctx;
-    files = await prepareAssetsDeploy(c, { platform: flags.platform, env: flags.env, org: flags.org, location: flags.location, yes: flags.yes, name: flags.name, undoNexusChanges: flags.undoNexusChanges });
+    files = await prepareAssetsDeploy(c, { platform: flags.platform, env: flags.env, org: flags.org, location: flags.location, yes: flags.yes, name: flags.name, undoNexusChanges: flags.undoNexusChanges, complete: flags.complete });
   }
   if (wanted.includes("functions")) {
     await part("functions", (c) => deployFunctions(config, [], c.env, c.out, { activate: true, sourceVersion: flags.sourceVersion, ...opts }));

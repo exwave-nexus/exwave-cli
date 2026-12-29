@@ -179,7 +179,10 @@ async function send(ctx: Context, store: AssetStore, s: Sending, flags: AssetsFl
   state.save();
   u.ok(`Version ${called(version)} is in Exwave: ${count(version.file_count)}, ${sent.length > 0 ? `${count(sent.length)} sent (${formatBytes(total(sent))})` : "nothing new to send"}`);
   if (lock(s, version.number)) u.line(`Commit ${p.lockName}: it names the version that goes with your code.`);
-  if (version.on_branch) u.line(`${origin.branch ? `This version stays on the Git branch ${origin.branch} until you merge it.` : "This version stays apart, because the main branch does not have this commit."}`);
+  if (version.on_branch) {
+    const main = s.repo?.mainBranch() ?? "the main branch";
+    u.line(origin.branch ? `This version stays on the Git branch ${origin.branch} until you merge it into ${main}.` : `This version stays apart, because ${main} does not have this commit.`);
+  }
   if (behind) u.line(`It can have changes from others that are not on this computer. Get them with ${u.c.code("exwave assets pull")}`);
   return { version, sent, origin };
 }

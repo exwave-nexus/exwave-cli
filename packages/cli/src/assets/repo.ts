@@ -56,17 +56,28 @@ export class Repo {
     return this.try(["symbolic-ref", "--quiet", "--short", "HEAD"]);
   }
 
+  /** The branch that work is merged into: the repository's default one, or undefined when Git can't tell. */
+  mainBranch(): string | undefined {
+    const known = this.try(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])?.replace(/^origin\//, "");
+    if (known) return known;
+    const current = this.branch();
+    const found = ["main", "master"].filter((m) => m === current || this.refsOf(m).some((ref) => this.try(["rev-parse", "--verify", "--quiet", ref]) !== undefined));
+    return found.length === 1 ? found[0] : undefined;
+  }
+  private refsOf(branch: string): string[] {
+    return [`refs/remotes/origin/${branch}`, `refs/heads/${branch}`];
+  }
+
   /**
-   * Is this work outside the repository's main branch? Build machines often have a commit
-   * without a branch: it is main's only when main has it, which a pull request's is not.
+   * Is this work outside the main branch? When Git can't tell which one that is, no branch
+   * is, as without Git. Build machines often have a commit without a branch: it is main's
+   * only when main has it, which a pull request's is not.
    */
   apartFromMain(): boolean {
-    const known = this.try(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])?.replace(/^origin\//, "");
-    const mains = known ? [known] : ["main", "master"];
+    const main = this.mainBranch();
     const branch = this.branch();
-    if (branch !== undefined) return !mains.includes(branch);
-    const refs = mains.flatMap((m) => [`refs/remotes/origin/${m}`, `refs/heads/${m}`]);
-    return !refs.some((ref) => this.try(["merge-base", "--is-ancestor", "HEAD", ref]) !== undefined);
+    if (branch !== undefined) return main !== undefined && branch !== main;
+    return !main || !this.refsOf(main).some((ref) => this.try(["merge-base", "--is-ancestor", "HEAD", ref]) !== undefined);
   }
 
   /** The object of a file in a commit. */

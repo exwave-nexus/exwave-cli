@@ -113,7 +113,7 @@ describe("assets in a Git repository", () => {
     write(ann, "Art/boss", "boss");
     await assets(ann, ["push"], {});
     expect(s.posts("/versions").at(-1)!.body).toMatchObject({ based_on: 1 });
-    expect(said(ann)).toMatch(/stays on the Git branch boss until you merge it/);
+    expect(said(ann)).toMatch(/stays on the Git branch boss until you merge it into main/);
     git(ann.cwd, "commit", "-qam", "Boss");
     // Bob doesn't use the branch, and doesn't get its files.
     const bob = clone();
@@ -148,6 +148,31 @@ describe("assets in a Git repository", () => {
     expect(s.versions.at(-1)).toMatchObject({ number: 3, merged: 2, on_branch: false });
   });
 
+  it("when Git cannot tell the main branch, every push makes the newest version", async () => {
+    const ann = context(tempDir());
+    git(ann.cwd, "init", "--quiet", "-b", "dev");
+    write(ann, "exwave.toml", `game = "${P1}"\n[assets]\nfolders = ["Art"]\n`);
+    write(ann, "Art/a", "1");
+    await assets(ann, ["push"], {});
+    git(ann.cwd, "add", "exwave.toml", LOCK);
+    git(ann.cwd, "commit", "-qm", "Start");
+    write(ann, "Art/a", "2");
+    await assets(ann, ["push"], {});
+    expect(s.versions.map((v) => v.on_branch)).toEqual([false, false]);
+    // Both main and master: still a guess.
+    git(ann.cwd, "branch", "main");
+    git(ann.cwd, "branch", "master");
+    write(ann, "Art/a", "3");
+    await assets(ann, ["push"], {});
+    expect(s.versions.at(-1)).toMatchObject({ on_branch: false });
+    // Only main: dev is work on the side.
+    git(ann.cwd, "branch", "-D", "master");
+    write(ann, "Art/a", "4");
+    await assets(ann, ["push"], {});
+    expect(s.versions.at(-1)).toMatchObject({ on_branch: true });
+    expect(said(ann)).toMatch(/stays on the Git branch dev until you merge it into main/);
+  });
+
   it("a commit without a branch counts as main's only when main has it", async () => {
     await shared();
     const ci = clone();
@@ -160,7 +185,7 @@ describe("assets in a Git repository", () => {
     write(ci, "Art/ci", "2");
     await assets(ci, ["push"], {});
     expect(s.versions.at(-1)).toMatchObject({ number: 3, on_branch: true, based_on: 2 });
-    expect(said(ci)).toMatch(/stays apart, because the main branch does not have this commit/);
+    expect(said(ci)).toMatch(/stays apart, because main does not have this commit/);
   });
 
   it("on a branch, main's version is joined to the branch's after a merge", async () => {

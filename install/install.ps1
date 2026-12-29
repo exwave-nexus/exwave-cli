@@ -181,10 +181,17 @@
         } catch {
           throw ("exwave:" + "Could not create $(Pretty $binDir). Set EXWAVE_INSTALL to a folder you can write to.")
         }
-        try {
-          Move-Item -Force -LiteralPath $download -Destination $target
-        } catch {
-          throw ("exwave:" + "Could not replace $(Pretty $target). Close any running exwave, then run this again.")
+        # Windows can hold the file for a moment after the --version call above.
+        for ($attempt = 1; ; $attempt++) {
+          try {
+            Move-Item -Force -LiteralPath $download -Destination $target
+            break
+          } catch {
+            if ($attempt -ge 10) {
+              throw ("exwave:" + "Could not replace $(Pretty $target). Close any running exwave, then run this again.")
+            }
+            Start-Sleep -Milliseconds 500
+          }
         }
         if ($oldVersion) {
           Ok "Updated $oldVersion $sArrow $newVersion in $(Pretty $binDir)"

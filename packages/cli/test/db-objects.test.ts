@@ -71,6 +71,13 @@ describe("exwave db objects", () => {
     expect(JSON.parse(r.lines.join("\n")).data).toHaveLength(2);
   });
 
+  it("shows the service's message alone when the game has its own exwave schema", async () => {
+    const message = "This database already has a schema named exwave.";
+    const r = await run(["db", "objects"], () => Response.json({ error: { code: "schema_name_taken", message, request_id: "req_test" } }, { status: 409 }));
+    expect([r.code, r.lines]).toEqual([6, []]);
+    expect(r.errors.at(-1)).toMatch(new RegExp(`^\\S ${message}$`));
+  });
+
   it("exports to a file, or prints without one", async () => {
     const respond = (_c: Call, path: string) => (path === "/object-export" ? FILE : undefined);
     let r = await run(["db", "objects", "export", "out.json"], respond);

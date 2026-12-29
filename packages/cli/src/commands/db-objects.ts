@@ -114,7 +114,15 @@ export async function dbMigrations(ctx: Context, t: DatabaseTarget, limit = 50):
 
 /** `exwave db objects [database_id]`: each object with its fields. */
 export async function dbObjects(ctx: Context, t: DatabaseTarget): Promise<number> {
-  const objects = await t.client.all<JsonObject>("platforms.postgresql.objects.list", { path: path(t) }, "Listing JSON objects");
+  let objects: JsonObject[];
+  try {
+    objects = await t.client.all<JsonObject>("platforms.postgresql.objects.list", { path: path(t) }, "Listing JSON objects");
+  } catch (e) {
+    // The game has its own schema named exwave: a state to explain, not a failure.
+    if (ctx.out.json || !(e instanceof CliError) || e.apiError?.code !== "schema_name_taken") throw e;
+    ui(ctx.out).warn(e.apiError.message);
+    return EXIT.conflict;
+  }
   if (ctx.out.json) {
     printJson(ctx.out, { data: objects });
     return EXIT.ok;

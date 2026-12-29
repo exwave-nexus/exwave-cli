@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readLock } from "../src/assets/lock.js";
 import { assets, prepareAssetsDeploy } from "../src/commands/assets.js";
 import type { Context } from "../src/context.js";
-import { FakeAssets } from "./assets-fake.js";
+import { FakeAssets, file } from "./assets-fake.js";
 import { P1, scriptedPrompt, tempDir, testContext } from "./helpers.js";
 
 let s: FakeAssets;
@@ -278,6 +278,46 @@ describe("assets in a Git repository", () => {
     expect(read(ctx, "My Art/a")).toBe("1");
     await assets(ctx, ["add", "My Art"], {});
     expect(prompt.asked).toHaveLength(2);
+  });
+
+  it("a fresh clone without the folders makes the commit's version live", async () => {
+    const ann = await shared();
+    const build = () => {
+      const ci = clone();
+      ci.env.CI = "true";
+      return ci;
+    };
+    const run = async (ctx: Context, flags = {}) => (await prepareAssetsDeploy(ctx, { yes: true, ...flags })).run();
+    const first = build();
+    await run(first);
+    expect(s.live).toMatchObject({ version: 1, commit_version: 1, branch: "main", commit: git(ann.cwd, "rev-parse", "HEAD").trim() });
+    expect(git(first.cwd, "status", "--porcelain")).toBe("");
+
+    // Pushed, not committed: it stays out. The deploy still says which commit it is.
+    write(ann, "Art/a", "2");
+    await assets(ann, ["push"], {});
+    await run(build());
+    expect(s.live).toMatchObject({ version: 1 });
+    git(ann.cwd, "commit", "-qam", "Second");
+    git(ann.cwd, "push", "-q");
+    // Pulled and then built: only the build is sent, and --complete leaves a pulled folder alone.
+    const pulled = build();
+    await assets(pulled, ["pull"], {});
+    await run(pulled, { complete: true });
+    expect(s.posts("/deployments").at(-1)!.body).toMatchObject({ commit_version: 2 });
+    expect(s.posts("/deployments/preview").at(-1)!.body).toMatchObject({ files: [], removed: [], based_on: "live", commit_version: 2 });
+    expect(s.posts("/deployments/preview").at(-1)!.body).not.toHaveProperty("replace");
+    expect(s.text("Art/a", s.live!.version!)).toBe("2");
+
+    // Somebody made another content live by hand, and the next commit changes the same file.
+    s.put("hotfix");
+    s.versions.push({ number: s.versions.length + 1, files: [file("Art/a", "hotfix"), file("Art/a.meta", "guid")], based_on: 2, on_branch: true, author: "Bob" });
+    s.goLive({ version: s.versions.length });
+    write(ann, "Art/a", "3");
+    await assets(ann, ["push"], {});
+    git(ann.cwd, "commit", "-qam", "Third");
+    git(ann.cwd, "push", "-q");
+    await expect(run(build())).rejects.toThrow(/Nothing was deployed: this commit changes a file that somebody else made live. .* changed Art\/a.*exwave assets pull [0-9]+, then exwave assets push.*commit exwave-assets.lock/);
   });
 
   it("deploy says which branch and commit the version comes from", async () => {

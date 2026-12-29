@@ -32,7 +32,7 @@ function game(files: Record<string, string> = {}, over: Partial<Context> = {}, s
   for (const [path, text] of Object.entries(files)) write(ctx.cwd, path, text);
   return ctx;
 }
-const paths = () => s.versions.at(-1)!.files.map((f) => f.path);
+const paths = (version = s.versions.length) => s.versions[version - 1]!.files.map((f) => f.path);
 const read = (ctx: Context, path: string) => readFileSync(join(ctx.cwd, path), "utf8");
 const said = (ctx: { out: { errors: string[] } }) => ctx.out.errors.join("\n");
 
@@ -460,19 +460,19 @@ describe("exwave deploy assets", () => {
     expect(s.live).toMatchObject({ version: 2 });
   });
 
-  it("--yes does not undo a change made in Nexus: a question or a flag of its own does", async () => {
+  it("--yes does not undo somebody else's change: a question or a flag of its own does", async () => {
     const prompt = scriptedPrompt([], [true, false, true, true]);
     const ctx = game({ "Levels/a": "a" }, { prompt }, RULES);
     await deploy(ctx);
     s.undoes = [{ kind: "access", tag: "base", files: 1, examples: ["Levels/a"], message: "base was closed in Nexus" }];
-    await expect(prepareAssetsDeploy(ctx, { yes: true })).rejects.toThrow(/base was closed in Nexus.*--undo-nexus-changes/);
+    await expect(prepareAssetsDeploy(ctx, { yes: true })).rejects.toThrow(/base was closed in Nexus.*--undo-changes/);
     await expect(prepareAssetsDeploy(ctx, {})).rejects.toThrow(/nothing was deployed/);
     expect(s.deployments).toHaveLength(1);
     await deploy(ctx);
-    expect(prompt.asked.slice(-2)).toEqual([expect.stringMatching(/Undo these changes made in Nexus/), expect.stringMatching(/Make these files live/)]);
-    expect(s.posts("/deployments").at(-1)!.body).toMatchObject({ undo_nexus_changes: true });
+    expect(prompt.asked.slice(-2)).toEqual([expect.stringMatching(/Undo these changes/), expect.stringMatching(/Make these files live/)]);
+    expect(s.posts("/deployments").at(-1)!.body).toMatchObject({ undo_changes: true });
     s.undoes = [{ kind: "access", tag: "base", files: 1, examples: [], message: "again" }];
-    await deploy(ctx, { yes: true, undoNexusChanges: true });
+    await deploy(ctx, { yes: true, undoChanges: true });
     expect(s.deployments).toHaveLength(3);
   });
 
@@ -541,12 +541,59 @@ describe("exwave deploy assets", () => {
     await expect(assets(member, ["push"], { location: "fr" })).rejects.toThrow(/can turn on Asset Storage/);
   });
 
-  it("a build machine deploys complete folders", async () => {
-    await deploy(game({ "Levels/a": "a", "Levels/old": "o" }), { yes: true });
-    const ci = game({ "Levels/a": "a2" });
-    await expect(deploy(ci, { yes: true })).rejects.toThrow(/--complete/);
-    await deploy(ci, { yes: true, complete: true });
-    expect([s.live!.version, paths()]).toEqual([2, ["Levels/a"]]);
+  it("says when a colleague's files go live too", async () => {
+    const ctx = game({ "Levels/a": "a" }, {}, RULES);
+    await deploy(ctx, { yes: true });
+    expect(said(ctx)).not.toMatch(/not on this computer/);
+    const bob = game({ "Levels/b": "b" });
+    await assets(bob, ["push"], {});
+    write(ctx.cwd, "Levels/a", "a2");
+    await deploy(ctx, { yes: true });
+    expect(said(ctx)).toMatch(/Version 2 has changes that are not on this computer. They go live too/);
+  });
+
+  it("a build machine puts its build on top of what is live", async () => {
+    const start = game({ "Levels/a": "a", "Levels/old": "o", "Art/x": "x" });
+    await deploy(start, { yes: true });
+    // Nobody released this one.
+    write(start.cwd, "Art/x", "not yet");
+    await assets(start, ["push"], {});
+    const ci = (files: Record<string, string>) => {
+      const ctx = game(files);
+      ctx.env.CI = "true";
+      return ctx;
+    };
+    await deploy(ci({ "Levels/a": "a2" }), { yes: true });
+    expect(s.posts("/versions").at(-1)!.body).toEqual({ files: [file("Levels/a", "a2")], removed: [], based_on: "live" });
+    expect(paths(s.live!.version!)).toEqual(["Art/x", "Levels/a", "Levels/old"]);
+    expect(s.text("Art/x", s.live!.version!)).toBe("x");
+    await deploy(ci({ "Levels/a": "a2" }), { yes: true, complete: true });
+    expect(s.posts("/versions").at(-1)!.body).toMatchObject({ replace: ["Levels"], based_on: "live" });
+    expect(paths(s.live!.version!)).toEqual(["Art/x", "Levels/a"]);
+    // The build was skipped: nothing to send, and nothing goes.
+    const before = s.deployments.length;
+    await deploy(ci({}), { yes: true, complete: true });
+    expect([s.deployments.length, paths(s.live!.version!)]).toEqual([before, ["Art/x", "Levels/a"]]);
+    // A build that failed leaves an empty folder.
+    const failed = ci({});
+    mkdirSync(join(failed.cwd, "Levels"));
+    await expect(deploy(failed, { yes: true, complete: true })).rejects.toThrow(/Levels is empty/);
+  });
+
+  it("a build is made again on what went live meanwhile, and an empty game stays an error", async () => {
+    const empty = game({});
+    empty.env.CI = "true";
+    await expect(deploy(empty, { yes: true })).rejects.toThrow(/There are no files to push in/);
+    await deploy(game({ "Levels/a": "a" }), { yes: true });
+    const ci = game({ "Art/b": "b" });
+    ci.env.CI = "true";
+    s.beforeDeploy = () => {
+      s.put("hotfix");
+      s.versions.push({ number: s.versions.length + 1, files: [file("Levels/a", "hotfix")], based_on: 1 });
+      s.goLive({ version: s.versions.length });
+    };
+    await deploy(ci, { yes: true });
+    expect([s.text("Levels/a", s.live!.version!), s.text("Art/b", s.live!.version!)]).toEqual(["hotfix", "b"]);
   });
 
   it("compares and asks again when something else went live", async () => {

@@ -98,8 +98,8 @@ stand-ins where Unicode is not safe, such as the old Windows console or `TERM=li
 
 `exwave deploy` runs the parts the file declares: functions, then assets, then the server.
 The assets and the server rollout ask first, before anything is deployed. `--yes` skips the
-questions, and CI needs it. It never undoes a change that someone made in Nexus: for that,
-pass `--undo-nexus-changes` too. `exwave deploy assets` runs one part, and `--tag v1.4` names the
+questions, and CI needs it. It never undoes what somebody else changed since your last deploy:
+for that, pass `--undo-changes` too. `exwave deploy assets` runs one part, and `--tag v1.4` names the
 server image.
 
 ## Game files
@@ -133,6 +133,11 @@ left out. `pull` never replaces a file whose content Exwave does not have.
 
 A build machine makes its folders from scratch. There, pass `--complete` to `exwave assets push`
 or `exwave deploy assets`: files that are not in these folders go. An empty folder is an error.
+
+With `CI` set, `exwave deploy assets` changes only what the commit (the version in
+`exwave-assets.lock`) or the build changed. Everything else stays as it is live, so the machine
+does not need the folders. When a commit changes a file that somebody made live by hand, the
+deploy stops and says how to choose.
 
 Nothing here needs Git. In a Git repository, `push` and `pull` also write a small file,
 `exwave-assets.lock`, with the version's number. Commit it with your code: `exwave assets pull`

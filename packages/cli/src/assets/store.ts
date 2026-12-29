@@ -46,7 +46,9 @@ export interface Change {
   removed: { path: string; was?: string | null }[];
   /** Folders that are complete as sent. */
   replace?: string[];
-  based_on?: number;
+  based_on?: number | "live";
+  /** With "live": the version that the commit names. Exwave brings in what it changed since the last deploy from a commit. */
+  commit_version?: number;
   /** A version of a Git branch that was merged. */
   merge?: number;
 }
@@ -76,11 +78,11 @@ export interface Settings {
 export interface Comparison {
   changed: boolean;
   /** `version` is null when only tags and rules were saved so far. */
-  live: { id: string; version: number | null } | null;
+  live: { id: string; version: number | null; author?: string | null } | null;
   files: { total: number; added: number; changed: number; removed: number };
   to_send: { files: number; bytes: number };
   access: { effect: string; files: number; examples: string[]; message: string }[];
-  /** Changes made in Nexus that this deployment would undo. */
+  /** What somebody else changed since the last deployment, and this one would undo. */
   undoes?: { files: number; examples: string[]; message: string }[];
   warnings: { code: string; message: string }[];
 }
@@ -363,7 +365,7 @@ export class AssetStore {
     return this.post<Comparison>("preview_asset_deployment", body, "Comparing with the live version");
   }
 
-  deploy(body: Settings & { version: number; expected_live: string | null; undo_nexus_changes?: true } & Origin): Promise<Deployment> {
+  deploy(body: Settings & { version: number; expected_live: string | null; undo_changes?: true; commit_version?: number } & Origin): Promise<Deployment> {
     return this.client.json<Deployment>("create_asset_deployment", { path: this.path, body }, "Going live");
   }
 

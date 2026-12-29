@@ -864,6 +864,10 @@ export const OPERATIONS: Operation[] = [
       "type": "string",
       "description": "The Git commit, for people to read."
      },
+     "commit_version": {
+      "type": "integer",
+      "description": "The version that the commit names, for a build machine. The next deploy from a commit brings in only what changed since."
+     },
      "deployment": {
       "type": "string",
       "description": "Goes back to an earlier deployment: its version, tags and access rules together."
@@ -884,9 +888,9 @@ export const OPERATIONS: Operation[] = [
       "type": "object",
       "description": "What each file is: for each tag, the folders, files or patterns it covers. All of them: they replace the live ones. The live ones stay when it is left out."
      },
-     "undo_nexus_changes": {
+     "undo_changes": {
       "type": "boolean",
-      "description": "Changes again what somebody changed in Nexus. Send it only after a person agreed."
+      "description": "Undoes what somebody else changed since the last deployment made with this key, or from a commit. Send it only after a person agreed."
      },
      "version": {
       "type": "any"
@@ -953,6 +957,9 @@ export const OPERATIONS: Operation[] = [
      },
      "based_on": {
       "type": "any"
+     },
+     "commit_version": {
+      "type": "integer"
      },
      "deployment": {
       "type": "string",
@@ -1687,6 +1694,10 @@ export const OPERATIONS: Operation[] = [
      "commit": {
       "type": "string",
       "description": "The Git commit, for people to read."
+     },
+     "commit_version": {
+      "type": "integer",
+      "description": "With `\"based_on\": \"live\"`: the version that the commit names. What the commit changed since the last deploy comes in, and everything else stays as it is live. …"
      },
      "files": {
       "type": "array",

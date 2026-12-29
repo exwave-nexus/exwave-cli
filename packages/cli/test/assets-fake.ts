@@ -25,6 +25,7 @@ interface FakeDeployment {
   version: number | null;
   tags: Record<string, string[]>;
   access: Record<string, unknown>;
+  commit_version?: number;
 }
 
 /**
@@ -52,7 +53,7 @@ export class FakeAssets {
   beforeDeploy?: () => void;
   /** Runs after a comparison, to let a colleague push first. */
   beforeVersion?: () => void;
-  /** What a deployment would undo of the changes made in Nexus. */
+  /** What a deployment would undo of the changes somebody else made. */
   undoes: { kind: string; tag: string | null; files: number; examples: string[]; message: string }[] = [];
   private links = new Map<string, { sha256: string; size: number }>();
 
@@ -90,12 +91,17 @@ export class FakeAssets {
     this.contents.set(sha(text), Buffer.from(text));
   }
   private find(ref: string): FakeVersion | undefined {
+    if (ref === "live") return this.live?.version ? this.versions[this.live.version - 1] : undefined;
     if (ref === "latest") return [...this.versions].reverse().find((v) => !v.on_branch);
     return this.versions.find((v) => String(v.number) === ref || v.name === ref);
   }
   /** The list after a push's changes, or the files that somebody else changed too. */
   private apply(body: any): { base: FakeVersion | undefined; files: AssetFile[]; conflicts: object[] } {
-    const base = this.find(String(body.based_on ?? "latest"));
+    // From a commit: what is live, and what the commit changed since the last one, as if it was merged.
+    const fromLive = body.based_on === "live";
+    const base = fromLive ? this.find(String(this.live?.version ?? body.commit_version ?? "latest")) : this.find(String(body.based_on ?? "latest"));
+    const last = [...this.deployments].reverse().find((d) => d.commit_version !== undefined)?.commit_version;
+    if (fromLive && this.live?.version && body.commit_version !== undefined && body.commit_version !== last) body = { ...body, merge: body.commit_version };
     const list = new Map((base?.files ?? []).map((f) => [f.path, f]));
     const conflicts: object[] = [];
     const own = new Set([...(body.files ?? []), ...(body.removed ?? [])].map((f: { path: string }) => f.path));
@@ -114,7 +120,7 @@ export class FakeAssets {
       // Where the branch left: the last version of its line that is also below the base.
       const line = (v: FakeVersion | undefined): number[] => (v ? [v.number, ...line(this.find(String(v.based_on)))] : []);
       const below = new Set([...line(base), ...line(base).map((n) => this.find(String(n))!.merged)]);
-      const start = this.find(String(line(from).find((n) => below.has(n))));
+      const start = fromLive && last !== undefined ? this.find(String(last)) : this.find(String(line(from).find((n) => below.has(n))));
       const [then, there] = [start?.files ?? [], from.files].map((fs) => new Map(fs.map((f) => [f.path, f])));
       for (const path of new Set([...then!.keys(), ...there!.keys()])) {
         const [a, b] = [then!.get(path), there!.get(path)];
@@ -272,8 +278,8 @@ export class FakeAssets {
       if (this.live && body.expected_live !== this.live.id) {
         return this.error(409, "live_changed");
       }
-      if (this.undoes.length > 0 && !body.undo_nexus_changes) return this.error(409, "undoes_nexus_changes", { undoes: this.undoes });
-      if (this.live?.version === body.version && this.undoes.length === 0 && !this.compare(this.versions[body.version - 1]!.files, body).changed) return Response.json(this.live);
+      if (this.undoes.length > 0 && !body.undo_changes) return this.error(409, "undoes_changes", { undoes: this.undoes });
+      if (this.live?.version === body.version && this.undoes.length === 0 && !this.compare(this.versions[body.version - 1]!.files, body).changed && body.commit_version === this.live?.commit_version) return Response.json(this.live);
       this.undoes = [];
       this.goLive(body);
       return Response.json(this.live, { status: 201 });

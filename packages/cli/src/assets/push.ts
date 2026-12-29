@@ -25,20 +25,37 @@ export function changesHere(p: AssetsProject, disk: Map<string, DiskFile>, state
   const absent = p.folders.filter((f) => !isFolder(join(p.base, f)));
   for (const path of state.syncedPaths()) {
     if (disk.has(path)) continue;
-    if (inFolders(p, path) && absent.some((f) => f === "" || path.startsWith(`${f}/`))) continue;
+    if (inFolders(p, path) && absent.some((f) => isIn(f, path))) continue;
     change.removed.push({ path, was: state.synced(path)! });
   }
   return change;
 }
 
-/** `--complete`: the folders on this disk are exactly what they should be, as on a build machine. */
-export function completeFolders(p: AssetsProject, disk: Map<string, DiskFile>): Change {
-  const here = p.folders.filter((f) => isFolder(join(p.base, f)));
+const isIn = (folder: string, path: string) => folder === "" || path.startsWith(`${folder}/`);
+const foldersHere = (p: AssetsProject) => p.folders.filter((f) => isFolder(join(p.base, f)));
+
+/** Nothing to compare with: none of the folders is here, and none ever was. */
+export const hasNoFolders = (p: AssetsProject, state: LocalState) => foldersHere(p).length === 0 && state.syncedPaths().length === 0;
+
+/**
+ * What a build changed, to put on top of what is live. Without `was`: nobody is there to
+ * choose. Folders that are not here stay as they are live, and so does one that is as
+ * `pull` left it: the commit's version has it.
+ */
+export function buildChanges(p: AssetsProject, disk: Map<string, DiskFile>, state: LocalState, complete: boolean): Change {
+  const { files, removed } = changesHere(p, disk, state);
+  const built = foldersHere(p).filter((f) => [...files, ...removed].some(({ path }) => isIn(f, path)) || ![...disk.keys()].some((path) => isIn(f, path)));
+  if (complete && built.length > 0) return completeFolders(p, disk, built);
+  return { files: files.map(({ path, sha256, size }) => ({ path, sha256, size })), removed: complete ? [] : removed.map(({ path }) => ({ path })) };
+}
+
+/** `--complete`: these folders are exactly what they should be, as on a build machine. */
+export function completeFolders(p: AssetsProject, disk: Map<string, DiskFile>, here = foldersHere(p)): Change {
   if (here.length === 0) throw new CliError(`None of the assets folders is on this computer: ${p.folders.map((f) => f || p.single).join(", ")}.`, EXIT.usage);
   // A build that failed leaves an empty folder: that must not empty the game's.
-  const empty = here.filter((f) => ![...disk.keys()].some((path) => f === "" || path.startsWith(`${f}/`)));
+  const empty = here.filter((f) => ![...disk.keys()].some((path) => isIn(f, path)));
   if (empty.length > 0) throw new CliError(`${empty.map((f) => f || p.single).join(", ")} is empty, so --complete would remove all its files from the game. Nothing was sent.`, EXIT.usage);
-  return { files: [...disk.values()].map(({ path, sha256, size }) => ({ path, sha256, size })), removed: [], replace: here.map((f) => f || ".") };
+  return { files: [...disk.values()].filter(({ path }) => here.some((f) => isIn(f, path))).map(({ path, sha256, size }) => ({ path, sha256, size })), removed: [], replace: here.map((f) => f || ".") };
 }
 
 /** A push on its way: what it changes, and the files where the person took the colleague's side. */
@@ -72,7 +89,7 @@ function takeTheirs(o: Outgoing, c: Conflict): void {
  * Runs a request that carries the changes. When a colleague changed the same files, asks
  * which side to keep and runs it again. Without someone to ask, it stops: nothing was made.
  */
-export async function settled<T>(ctx: Context, o: Outgoing, opts: { force?: boolean; ask: boolean }, work: () => Promise<T>): Promise<T> {
+export async function settled<T>(ctx: Context, o: Outgoing, opts: { force?: boolean; ask: boolean; advice?: () => Promise<string> }, work: () => Promise<T>): Promise<T> {
   let all: ((c: Conflict) => void) | undefined = opts.force ? (c) => keepMine(o, c) : undefined;
   for (;;) {
     try {
@@ -80,10 +97,17 @@ export async function settled<T>(ctx: Context, o: Outgoing, opts: { force?: bool
     } catch (e) {
       if (!(e instanceof CliError) || e.apiError?.code !== "files_changed") throw e;
       const { conflicts, conflict_count } = e.apiError.details as { conflicts: Conflict[]; conflict_count: number };
-      if (!all && (!ctx.prompt || !opts.ask)) {
-        const more = conflict_count > 3 ? `, and ${conflict_count - 3} more` : "";
+      const more = conflict_count > 3 ? `, and ${conflict_count - 3} more` : "";
+      const some = `${conflicts.slice(0, 3).map(sentence).join(", ")}${more}`;
+      if (opts.advice) {
         throw new CliError(
-          `Nothing was sent: you and a colleague changed the same ${conflict_count === 1 ? "file" : "files"}. ${conflicts.slice(0, 3).map(sentence).join(", ")}${more}. Run exwave assets push in a terminal to choose, or keep yours with exwave assets push --force. On a build machine, pass --complete.`,
+          `Nothing was deployed: this commit changes ${conflict_count === 1 ? "a file" : "files"} that somebody else made live. ${some}. ${await opts.advice()}`,
+          EXIT.conflict,
+        );
+      }
+      if (!all && (!ctx.prompt || !opts.ask)) {
+        throw new CliError(
+          `Nothing was sent: you and a colleague changed the same ${conflict_count === 1 ? "file" : "files"}. ${some}. Run exwave assets push in a terminal to choose, or keep yours with exwave assets push --force. On a build machine, pass --complete.`,
           EXIT.conflict,
         );
       }

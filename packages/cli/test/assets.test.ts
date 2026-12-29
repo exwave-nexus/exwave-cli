@@ -305,7 +305,7 @@ describe("exwave assets without Git", () => {
     await assets(ctx, ["tag", "season-2", "Levels/Season2/", "Bundles/*/s2_*"], {});
     await assets({ ...ctx, cwd: join(ctx.cwd, "Levels") }, ["tag", "season-2", "Season3"], {});
     expect(loadConfig(ctx.cwd, {}).project!.assets!.tags).toEqual({ "season-2": ["Levels/Season2", "Bundles/*/s2_*", "Levels/Season3"] });
-    expect(said(ctx)).toMatch(/Only your team gets these files until[\s\S]*season-2 = "players"/);
+    expect(said(ctx)).toMatch(/Only your team gets these files until[\s\S]*season-2 = \["servers", "players"\]/);
     const single = game({ "Levels/a": "a" }, {}, `[assets]\nfolder = "Levels"\n`);
     await assets(single, ["tag", "all", "Levels"], {});
     await assets(single, ["tag", "main", "Levels/Main"], {});
@@ -400,15 +400,15 @@ describe("exwave deploy assets", () => {
     expect(prompt.asked).toEqual([
       "Which folder has the files to upload?",
       "A tag that says what these files are",
-      "Who can download them? Every player | Players in some groups | Only my game servers | Nobody but my team, for now",
+      "Who can download them? Every player and my game servers | Players in some groups and my game servers | Only my game servers | Nobody but my team, for now",
       expect.stringMatching(/Make these files live/),
     ]);
-    expect(project).toMatchObject({ assets: { folders: ["Levels/Season 2"], tags: { "season-2": ["Levels/Season 2"] } }, access: { "season-2": "players" } });
-    expect(s.live).toMatchObject({ version: 1, access: { "season-2": "players" } });
+    expect(project).toMatchObject({ assets: { folders: ["Levels/Season 2"], tags: { "season-2": ["Levels/Season 2"] } }, access: { "season-2": ["servers", "players"] } });
+    expect(s.live).toMatchObject({ version: 1, access: { "season-2": ["servers", "players"] } });
     // Then it only asks when something changed.
     await deploy(ctx);
     expect(prompt.asked).toHaveLength(4);
-    expect((await first(1, [[0]])).project.access).toEqual({ "season-2": ["season-pass"] });
+    expect((await first(1, [[0]])).project.access).toEqual({ "season-2": ["servers", "season-pass"] });
     expect((await first(2)).project.access).toEqual({ "season-2": ["servers"] });
     expect((await first(3)).project.access).toEqual({ "season-2": [] });
     await expect(prepareAssetsDeploy(game({}, {}, ""), { yes: true })).rejects.toThrow(/exwave assets add <folder>/);
@@ -423,7 +423,7 @@ describe("exwave deploy assets", () => {
     write(ctx.cwd, "Levels/a", "a");
     await deployTask(ctx, ["assets"], {});
     expect(prompt.asked[0]).toMatch(/Which game is this folder for/);
-    expect(loadConfig(ctx.cwd, {}).project).toMatchObject({ game: "hollow-reach", assets: { folders: ["Levels"] }, access: { levels: "players" } });
+    expect(loadConfig(ctx.cwd, {}).project).toMatchObject({ game: "hollow-reach", assets: { folders: ["Levels"] }, access: { levels: ["servers", "players"] } });
     expect(s.live).toMatchObject({ version: 1 });
   });
 

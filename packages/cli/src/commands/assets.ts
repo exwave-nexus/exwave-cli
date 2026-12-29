@@ -572,9 +572,9 @@ function tag(ctx: Context, name: string | undefined, given: string[], flags: Ass
   if (ctx.out.json) return printJson(ctx.out, { tag: name, covers: next });
   u.ok(`${changed ? "" : "Already there: "}${name} covers ${next.join(", ")}`);
   if (p.config.project?.access?.[name] === undefined) {
-    u.line(`Only your team gets these files until ${PROJECT_FILE} opens the tag to players:`);
+    u.line(`Only your team gets these files until ${PROJECT_FILE} opens the tag. For game servers and every player:`);
     u.line(`  [access]`);
-    u.line(`  ${name} = "players"`);
+    u.line(`  ${name} = ["servers", "players"]`);
   }
 }
 
@@ -668,13 +668,13 @@ async function firstFolder(ctx: Context, flags: AssetsFlags, live: boolean): Pro
   if (live && Object.keys(config.project?.assets?.tags ?? {}).length === 0) {
     const name = (await ctx.prompt.text("A tag that says what these files are", { initial: tagFor(folder) })).trim();
     const answers = [
-      { label: "Every player" },
-      { label: "Players in some groups", hint: "such as a season pass" },
+      { label: "Every player and my game servers" },
+      { label: "Players in some groups and my game servers", hint: "such as a season pass" },
       { label: "Only my game servers" },
       { label: "Nobody but my team, for now" },
     ];
     const who = await ctx.prompt.select("Who can download them?", answers);
-    const access = who === 0 ? "players" : who === 1 ? await pickGroups(ctx, config, flags) : who === 2 ? ["servers"] : [];
+    const access = who === 0 ? ["servers", "players"] : who === 1 ? ["servers", ...(await pickGroups(ctx, config, flags))] : who === 2 ? ["servers"] : [];
     edits.push([["assets", "tags"], name, [folder]], [["access"], name, access]);
   }
   editProjectFile(root, (text) => edits.reduce((t, [table, key, value]) => setTomlKey(t, table, key, value, PROJECT_FILE), text));

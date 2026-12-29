@@ -984,6 +984,9 @@ export const OPERATIONS: Operation[] = [
      "merge": {
       "type": "any"
      },
+     "merge_since": {
+      "type": "any"
+     },
      "removed": {
       "type": "array"
      },
@@ -1704,6 +1707,9 @@ export const OPERATIONS: Operation[] = [
       "description": "New and changed files. Their contents must be stored."
      },
      "merge": {
+      "type": "any"
+     },
+     "merge_since": {
       "type": "any"
      },
      "message": {

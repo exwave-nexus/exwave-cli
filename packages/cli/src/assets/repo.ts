@@ -89,6 +89,17 @@ export class Repo {
   blob(at: string, file: string): string | undefined {
     return this.try(["rev-parse", "--verify", "--quiet", `${at}:${this.name(file)}`]) || undefined;
   }
+  /**
+   * What a file said after each of its last changes on this branch, newest first. A merge
+   * counts as one change: reverting a pull request can be a merge too. Empty without a history.
+   */
+  history(file: string): string[] {
+    const commits = this.try(["log", "--first-parent", "-n", "50", "--format=%H", "--", relative(this.root, file)]);
+    if (!commits) return [];
+    const objects = commits.split("\n").map((c) => `${c}:${this.name(file)}`);
+    return this.run(["cat-file", "--batch=@@%(objectname)"], `${objects.join("\n")}\n`).split(/^@@[0-9a-f]+$/m).slice(1);
+  }
+
   /** The commit's words for a version. */
   origin(commit: string): Origin {
     const [author, ...message] = this.run(["show", "--no-patch", "--format=%an%n%s", commit]).trimEnd().split("\n");

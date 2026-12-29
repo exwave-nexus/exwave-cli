@@ -51,6 +51,8 @@ export interface Change {
   commit_version?: number;
   /** A version of a Git branch that was merged. */
   merge?: number;
+  /** Only what changed from this version to `merge`: takes back what came after `merge`. */
+  merge_since?: number;
 }
 
 /** A file that a colleague changed since this computer last had it. */
@@ -78,6 +80,8 @@ export interface Settings {
 export interface Comparison {
   changed: boolean;
   /** `version` is null when only tags and rules were saved so far. */
+  /** Null while the files are not a version yet. */
+  version: number | null;
   live: { id: string; version: number | null; author?: string | null } | null;
   files: { total: number; added: number; changed: number; removed: number };
   to_send: { files: number; bytes: number };

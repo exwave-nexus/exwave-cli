@@ -320,6 +320,108 @@ describe("assets in a Git repository", () => {
     await expect(run(build())).rejects.toThrow(/Nothing was deployed: this commit changes a file that somebody else made live. .* changed Art\/a.*exwave assets pull [0-9]+, then exwave assets push.*commit exwave-assets.lock/);
   });
 
+  describe("after a Git revert", () => {
+    const save = (ctx: Context, message: string) => {
+      git(ctx.cwd, "commit", "-qam", message);
+      git(ctx.cwd, "push", "-q");
+    };
+    const pushed = (path: string) => s.text(path);
+    /** Version 2 changed Art/a and added Art/b, then Git went back to version 1. */
+    async function reverted() {
+      const ann = await shared();
+      write(ann, "Art/a", "2");
+      write(ann, "Art/b", "b");
+      await assets(ann, ["push"], {});
+      save(ann, "Second");
+      git(ann.cwd, "revert", "--no-edit", "HEAD");
+      git(ann.cwd, "push", "-q");
+      return ann;
+    }
+
+    it("a push with nothing else takes the changes back, once", async () => {
+      const ann = await reverted();
+      await assets(ann, ["push"], {});
+      expect(s.posts("/versions").at(-1)!.body).toMatchObject({ files: [], removed: [], merge: 1, merge_since: 2 });
+      expect(said(ann)).toMatch(/went back from version 2 to version 1 in Git, so this push takes those changes back/);
+      expect(said(ann)).toMatch(/not the same as in this version.*exwave assets pull/);
+      expect([pushed("Art/a"), pushed("Art/b")]).toEqual(["1", undefined]);
+      save(ann, "Third");
+      await assets(ann, ["pull"], {});
+      expect([read(ann, "Art/a"), read(ann, "Art/b")]).toEqual(["1", undefined]);
+      await assets(ann, ["push"], {});
+      expect(s.posts("/versions").at(-1)!.body).not.toHaveProperty("merge");
+      expect(s.versions).toHaveLength(3);
+      // To bring them back: the version that had them, committed.
+      await assets(ann, ["pull", "2"], {});
+      save(ann, "Again");
+      await assets(ann, ["push"], {});
+      expect([pushed("Art/a"), pushed("Art/b")]).toEqual(["2", "b"]);
+    });
+
+    it("keeps the person's own work, and what somebody changed since", async () => {
+      const ann = await reverted();
+      s.put("nexus");
+      s.versions.push({ number: 3, files: s.versions[1]!.files.map((f) => (f.path === "Art/b" ? file("Art/b", "nexus") : f)), based_on: 2 });
+      write(ann, "Art/c", "mine");
+      await assets(ann, ["push"], {});
+      expect([pushed("Art/a"), pushed("Art/b"), pushed("Art/c")]).toEqual(["1", "nexus", "mine"]);
+    });
+
+    it("also when a pull request is reverted through a merge", async () => {
+      const ann = await reverted();
+      git(ann.cwd, "reset", "-q", "--hard", "HEAD~1");
+      git(ann.cwd, "checkout", "-q", "-b", "undo");
+      git(ann.cwd, "revert", "--no-edit", "HEAD");
+      git(ann.cwd, "checkout", "-q", "main");
+      git(ann.cwd, "merge", "-q", "--no-ff", "--no-edit", "undo");
+      await assets(ann, ["push"], {});
+      expect(s.posts("/versions").at(-1)!.body).toMatchObject({ merge: 1, merge_since: 2 });
+    });
+
+    it("a person's deploy does it, a build machine and an earlier version to look at do not", async () => {
+      const ann = await reverted();
+      const ci = clone();
+      ci.env.CI = "true";
+      write(ci, "Art/build", "x");
+      await assets(ci, ["push"], {});
+      expect(s.posts("/versions").at(-1)!.body).not.toHaveProperty("merge");
+      await (await prepareAssetsDeploy(ann, { yes: true })).run();
+      expect(said(ann)).toMatch(/so this deploy takes those changes back/);
+      expect([s.text("Art/a", s.live!.version!), s.text("Art/build", s.live!.version!)]).toEqual(["1", "x"]);
+      save(ann, "Third");
+      await assets(ann, ["pull", "1"], {});
+      await assets(ann, ["push"], {});
+      expect(s.posts("/versions").at(-1)!.body).not.toHaveProperty("merge");
+    });
+
+    it("pull latest warns, and what it says takes the changes back", async () => {
+      await reverted();
+      const bob = clone();
+      await assets(bob, ["pull", "latest"], {});
+      expect(said(bob)).toMatch(/newest version still has those changes.*git restore exwave-assets.lock.*exwave assets push/);
+      git(bob.cwd, "restore", LOCK);
+      await assets(bob, ["push"], {});
+      expect(pushed("Art/a")).toBe("1");
+      git(bob.cwd, "restore", LOCK);
+      bob.out.errors.length = 0;
+      await assets(bob, ["pull", "latest"], {});
+      expect(said(bob)).not.toMatch(/went back/);
+    });
+
+    it("goes on without a history or without the later version", async () => {
+      const ann = await reverted();
+      const shallow = context(tempDir());
+      git(shallow.cwd, "clone", "-q", "--depth", "1", `file://${origin}`, ".");
+      await assets(shallow, ["push"], { force: true }).catch(() => undefined);
+      write(shallow, "Art/new", "n");
+      await assets(shallow, ["push"], {});
+      expect(s.posts("/versions").at(-1)!.body).not.toHaveProperty("merge");
+      s.versions[1]!.number = 99;
+      await assets(ann, ["push"], {});
+      expect(s.posts("/versions").at(-1)!.body).not.toHaveProperty("merge");
+    });
+  });
+
   it("deploy says which branch and commit the version comes from", async () => {
     const ann = await shared();
     await (await prepareAssetsDeploy(ann, { yes: true })).run();

@@ -2,7 +2,7 @@ import { existsSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve as resolvePath } from "node:path";
 import { type DiskFile, markSynced, scan, syncPlan } from "../assets/list.js";
 import type { AssetFile } from "../assets/files.js";
-import { DEFAULT_LOCK, readLock, writeLock } from "../assets/lock.js";
+import { DEFAULT_LOCK, readLock, writeLock, parseLock } from "../assets/lock.js";
 import { assertFolder, assertNoLinks, type AssetsProject, assetsProject, cleanFolder, editProjectFile, loadAssets, requireAssets } from "../assets/project.js";
 import { assertFlags, buildChanges, changesHere, completeFolders, hasNoFolders, markSent, type Outgoing, settled } from "../assets/push.js";
 import { originOf, Repo, settingsCommit, writeGitignore } from "../assets/repo.js";
@@ -223,7 +223,8 @@ async function send(ctx: Context, store: AssetStore, s: Sending, flags: AssetsFl
     const main = s.repo?.mainBranch() ?? "the main branch";
     u.line(origin.branch ? `This version stays on the Git branch ${origin.branch} until you merge it into ${main}.` : `This version stays apart, because ${main} does not have this commit.`);
   }
-  if (behind) u.line(`It can have changes from others that are not on this computer. Get them with ${u.c.code("exwave assets pull")}`);
+  if (behind && s.change.merge_since !== undefined) u.line(`The files on this computer are not the same as in this version. Get them with ${u.c.code("exwave assets pull")}`);
+  else if (behind) u.line(`It can have changes from others that are not on this computer. Get them with ${u.c.code("exwave assets pull")}`);
   return { version, sent, origin };
 }
 
@@ -304,14 +305,14 @@ async function push(ctx: Context, flags: AssetsFlags): Promise<void> {
   if (flags.dryRun) {
     const { files } = s.change;
     const storage = await store.storage();
-    if (storage) await followBranch(s, store);
+    if (storage) await followBranch(ctx, s, store, "push");
     const missing = storage ? (await settled(ctx, s, { force: flags.force, ask: false }, () => store.compare(s.change))).to_send : { files: files.length, bytes: total(files) };
     if (ctx.out.json) return printJson(ctx.out, { files: s.disk.size, to_send: missing, dry_run: true });
     showChanges(ctx, s);
     return u.info(`Would send ${count(missing.files)} (${formatBytes(missing.bytes)}). Nothing was changed.`);
   }
   await ensureStorage(ctx, store, flags);
-  await followBranch(s, store);
+  await followBranch(ctx, s, store, "push");
   const { version, sent } = await send(ctx, store, s, flags);
   if (ctx.out.json) printJson(ctx.out, { version: version.number, name: version.name ?? null, files: version.file_count, bytes: version.total_bytes, sent: sent.length, sent_bytes: total(sent) });
 }
@@ -476,7 +477,37 @@ async function lockedVersion(w: Work, store: AssetStore): Promise<string | undef
  * Follows the Git branch. Work on a branch builds on the version in the lock file and stays
  * apart. Once the branch is merged in Git, the next push brings its files to everyone.
  */
-async function followBranch(s: Sending, store: AssetStore): Promise<void> {
+/**
+ * After a Git revert, the committed lock file names an earlier version than it did before, and
+ * the team's newest version still has what came after. Says between which two versions, unless
+ * somebody took it back already. Not while the file here is another one than the committed:
+ * a person who gets version 5 to look at it takes nobody back.
+ */
+async function wentBack(w: Work, store: AssetStore): Promise<{ merge: number; merge_since: number } | undefined> {
+  const { repo, p } = w;
+  const [to, other] = lockedVersions(w);
+  if (!repo || to === undefined || other !== undefined || repo.apartFromMain() || !repo.committed([p.lock])) return undefined;
+  const before = repo.history(p.lock).flatMap((text) => {
+    try {
+      return parseLock(text, p.config.game!, p.lockName);
+    } catch {
+      return []; // A commit with a file that nobody could use.
+    }
+  });
+  const since = Math.max(to, ...before);
+  if (since === to) return undefined;
+  const version = await find(store, to);
+  if (!version || version.on_branch) return undefined;
+  const back = { merge: to, merge_since: since };
+  try {
+    return (await store.compare({ files: [], removed: [], ...back })).version === null ? back : undefined;
+  } catch (e) {
+    if (e instanceof CliError && e.apiError?.code === "version_not_found") return undefined;
+    throw e;
+  }
+}
+
+async function followBranch(ctx: Context, s: Sending, store: AssetStore, what: "push" | "deploy"): Promise<void> {
   if (!s.repo || !ownGame(s.p.config)) return;
   const { change } = s;
   const [ours, other] = lockedVersions(s);
@@ -484,6 +515,12 @@ async function followBranch(s: Sending, store: AssetStore): Promise<void> {
   if (!s.repo.apartFromMain()) {
     if (await apart(other)) change.merge = other;
     else if (await apart(ours)) change.merge = ours;
+    else if (!ctx.env.CI) {
+      const back = await wentBack(s, store);
+      if (!back) return;
+      Object.assign(change, back);
+      ui(ctx.out).info(`The project went back from version ${back.merge_since} to version ${back.merge} in Git, so this ${what} takes those changes back for your team too.`);
+    }
   } else if (ours === undefined) {
     const newest = await find(store, "latest");
     if (newest) change.based_on = newest.number;
@@ -511,11 +548,13 @@ async function pull(ctx: Context, ref: string | undefined, flags: AssetsFlags): 
   await checkGitignore(ctx, w, flags);
   const listed = (await store.versionFiles(number)).map(({ path, sha256, size }) => ({ path, sha256, size }));
   ui(ctx.out).info(`Getting version ${number} from ${targetName(p.config)}`);
+  const back = asked === "latest" && !ctx.env.CI ? await wentBack(w, store) : undefined;
   const r = await sync(ctx, w, async () => store, listed, { force: flags.force });
   w.state.version = number;
   w.state.save();
   showSync(ctx, r, listed.length);
   if (lock(w, number)) ui(ctx.out).ok(`${p.lockName} now names version ${number}`);
+  if (back) ui(ctx.out).warn(`The project went back from version ${back.merge_since} to version ${back.merge} in Git, but the newest version still has those changes. To take them back for your team, restore the file (git restore ${p.lockName}), then run exwave assets push.`);
   if (ctx.out.json) {
     printJson(ctx.out, {
       version: number,
@@ -816,7 +855,7 @@ export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Pro
   const s = build ? await readBuild(ctx, w, store, flags) : await readChanges(ctx, w, flags);
   if (!flags.dryRun) await ensureStorage(ctx, store, flags);
   else if (!(await store.storage())) throw new CliError("This game does not use Asset Storage yet, so there is nothing live to compare with. To see what would be sent: exwave assets push --dry-run", EXIT.notFound);
-  if (!build) await followBranch(s, store);
+  if (!build) await followBranch(ctx, s, store, "deploy");
   return deployment(ctx, s, store, flags);
 }
 

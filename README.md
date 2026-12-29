@@ -143,7 +143,8 @@ Nothing here needs Git. In a Git repository, `push` and `pull` also write a smal
 `exwave-assets.lock`, with the version's number. Commit it with your code: `exwave assets pull`
 then gets the version that goes with the current commit, and `exwave assets pull latest` the
 newest one. What you push on another branch stays there until you merge it in Git; the next push
-on the main branch then brings it to everyone. After a merge conflict in this file, run
+on the main branch then brings it to everyone. After a Git revert, the next push takes the
+reverted files back for everyone, except those that somebody changed since. After a merge conflict in this file, run
 `exwave assets pull`, which says when a push is needed instead. `exwave assets add` offers to put
 the folder in `.gitignore`, Unity's `.meta` files too.
 

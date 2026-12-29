@@ -84,7 +84,7 @@ const total = (files: { size: number }[]) => files.reduce((sum, f) => sum + f.si
 async function openStore(ctx: Context, config: Config, flags: AssetsFlags): Promise<AssetStore> {
   // The routes take the game's slug, so a key from outside needs no lookup, which it may not be allowed.
   if (!ctx.env.EXWAVE_API_KEY || !config.platform) await bindRemote(ctx, config, flags);
-  if (!config.apiKey) throw new CliError("No API key. Run exwave login, or set EXWAVE_API_KEY (assets: write).", EXIT.auth);
+  if (!config.apiKey) throw new CliError("No API key. Run exwave login, or set EXWAVE_API_KEY.", EXIT.auth);
   const client = new ApiClient(ctx.apiUrl, config.apiKey, ctx.fetch, ctx.env.EXWAVE_API_KEY ? "Check EXWAVE_API_KEY." : "Run: exwave login");
   return new AssetStore(client, config.platform!, ctx.fetch, ctx.sleep);
 }
@@ -95,7 +95,7 @@ async function forAdmins<T>(ctx: Context, what: string, instead: string, work: P
     return await work;
   } catch (e) {
     if (!(e instanceof CliError) || e.apiError?.code !== "forbidden") throw e;
-    if (ctx.env.EXWAVE_API_KEY) throw new CliError(`EXWAVE_API_KEY may not ${what}: it needs assets: write.`, EXIT.forbidden);
+    if (ctx.env.EXWAVE_API_KEY) throw new CliError(`EXWAVE_API_KEY may not ${what}: in Nexus, give the key Write for Live assets.`, EXIT.forbidden);
     throw new CliError(`Only an owner or an admin of the organization can ${what}.${instead}`, EXIT.forbidden);
   }
 }

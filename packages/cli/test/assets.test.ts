@@ -509,7 +509,7 @@ describe("exwave deploy assets", () => {
     await expect(assets(member, ["push"], { name: "1.4" })).rejects.toThrow(/Only an owner or an admin.*can name a version. Run the command without --name/);
     await expect(deploy(member, { yes: true })).rejects.toThrow(/Only an owner or an admin of the organization can make files live. Version 1 is in Exwave: ask one of them to run exwave deploy assets/);
     expect(said(member)).toMatch(/1 file \(1 added\), nothing is live yet/);
-    await expect(deploy(game({ "Levels/a": "a" }), { yes: true })).rejects.toThrow(/EXWAVE_API_KEY may not make files live: it needs assets: write/);
+    await expect(deploy(game({ "Levels/a": "a" }), { yes: true })).rejects.toThrow(/EXWAVE_API_KEY may not make files live: in Nexus, give the key Write for Live assets/);
     s.enabled = false;
     await expect(assets(member, ["push"], { location: "fr" })).rejects.toThrow(/can turn on Asset Storage/);
   });

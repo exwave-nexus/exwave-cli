@@ -42,6 +42,8 @@ export class FakeAssets {
   location = "eu";
   failPuts = 0;
   offline = false;
+  /** So many requests for a new version fail without an answer. */
+  loseVersions = 0;
   /** A key made for game servers: only the routes for game files. */
   serverKey = false;
   /** A member's key: sends and gets versions, nothing else. */
@@ -175,7 +177,8 @@ export class FakeAssets {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const path = url.pathname.replace(/^\/v1\/platforms\/[^/]+\/assets/, "");
-    this.calls.push({ method, url: path, headers: {}, body });
+    this.calls.push({ method, url: path, headers: Object.fromEntries(new Headers(init?.headers)), body });
+    if (method === "POST" && path === "/versions" && this.loseVersions-- > 0) throw new TypeError("connection reset");
     const storage = () => Response.json({ location: this.location, access_mode: "read_write", quota_bytes: 1e9, used_bytes: 0 });
     if (this.memberKey && (path === "/deployments" || path.startsWith("/game-files") || (path === "/storage" && method === "PUT") || (path === "/versions" && body?.name))) return this.error(403, "forbidden");
     if (path === "/storage" && method === "PUT") {

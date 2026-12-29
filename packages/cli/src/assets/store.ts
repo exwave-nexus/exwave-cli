@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -8,9 +8,8 @@ import type { ReadableStream } from "node:stream/web";
 import type { ApiClient } from "../client.js";
 import { CliError, EXIT } from "../errors.js";
 import type { Fetch } from "../http.js";
-import type { Operation } from "../operations.js";
+import { operation } from "../operations.js";
 import { type AssetFile, checkFiles } from "./files.js";
-import { OPS } from "./operations.js";
 
 export interface Storage {
   location: string;
@@ -218,8 +217,10 @@ export class AssetStore {
     return { platform: this.platform };
   }
 
-  private post<T>(op: Operation, body: unknown, what: string): Promise<T> {
-    return this.retry(() => this.client.json<T>(op, { path: this.path, body }, what));
+  private post<T>(op: string, body: unknown, what: string): Promise<T> {
+    // One key for every try: when an answer is lost, the next try gets it instead of making a second version.
+    const headers = operation(op).headers.some((h) => h.name === "Idempotency-Key") ? { "Idempotency-Key": randomUUID() } : undefined;
+    return this.retry(() => this.client.json<T>(op, { path: this.path, body, headers }, what));
   }
 
   /** Storage's state, or undefined when the game has not turned it on. */
@@ -268,7 +269,7 @@ export class AssetStore {
 
   private async uploads(files: AssetFile[]): Promise<Map<string, Upload>> {
     const body = { contents: files.map(({ sha256, size }) => ({ sha256, size })) };
-    const { data } = await this.post<{ data: { sha256: string; stored: boolean; upload: Upload | null }[] }>(OPS.uploads, body, "Preparing the upload");
+    const { data } = await this.post<{ data: { sha256: string; stored: boolean; upload: Upload | null }[] }>("sign_asset_content_uploads", body, "Preparing the upload");
     return new Map(data.flatMap((d) => (!d.stored && d.upload ? [[d.sha256, d.upload] as const] : [])));
   }
 
@@ -302,7 +303,7 @@ export class AssetStore {
         progress?.sent(f);
       });
       if (wanted.length > 0) {
-        const { data } = await this.post<{ data: { sha256: string; stored: boolean; error?: { code: string } }[] }>(OPS.complete, { sha256: wanted.map((f) => f.sha256) }, "Checking the upload");
+        const { data } = await this.post<{ data: { sha256: string; stored: boolean; error?: { code: string } }[] }>("complete_asset_contents", { sha256: wanted.map((f) => f.sha256) }, "Checking the upload");
         const refused = new Set(data.filter((d) => !d.stored).map((d) => d.sha256));
         const bad = wanted.filter((f) => refused.has(f.sha256));
         if (bad.length > 0) throw new CliError(`${names(bad)} did not arrive whole. Run the command again.`, EXIT.unavailable);
@@ -321,7 +322,7 @@ export class AssetStore {
     const sent: AssetFile[] = [];
     for (let round = 0; ; round++) {
       try {
-        const version = await this.post<Version>(OPS.createVersion, body, "Saving the version");
+        const version = await this.post<Version>("create_asset_version", body, "Saving the version");
         return { version, sent };
       } catch (e) {
         if (!(e instanceof CliError) || e.apiError?.code !== "contents_missing" || round === 2) throw e;
@@ -334,26 +335,26 @@ export class AssetStore {
   }
 
   versions(limit?: number): Promise<Version[]> {
-    return this.client.all<Version>(OPS.versions, { path: this.path, query: { limit: String(Math.min(limit ?? 100, 100)) } }, "Listing versions", limit);
+    return this.client.all<Version>("list_asset_versions", { path: this.path, query: { limit: String(Math.min(limit ?? 100, 100)) } }, "Listing versions", limit);
   }
 
   /** A version by its number or its name. */
   version(ref: string): Promise<Version> {
-    return this.client.json<Version>(OPS.version, { path: { ...this.path, version: ref } }, `Reading version ${ref}`);
+    return this.client.json<Version>("get_asset_version", { path: { ...this.path, version: ref } }, `Reading version ${ref}`);
   }
 
   async versionFiles(number: number): Promise<VersionFile[]> {
-    const files = await this.client.all<VersionFile>(OPS.versionFiles, { path: { ...this.path, version: String(number) }, query: { limit: "1000" } }, `Reading version ${number}`);
+    const files = await this.client.all<VersionFile>("list_asset_version_files", { path: { ...this.path, version: String(number) }, query: { limit: "1000" } }, `Reading version ${number}`);
     checkFiles(files, `version ${number}`);
     return files;
   }
 
   compare(body: Settings & (Change | { version: number })): Promise<Comparison> {
-    return this.post<Comparison>(OPS.preview, body, "Comparing with the live version");
+    return this.post<Comparison>("preview_asset_deployment", body, "Comparing with the live version");
   }
 
   deploy(body: Settings & { version: number; expected_live: string | null; undo_nexus_changes?: true } & Origin): Promise<Deployment> {
-    return this.client.json<Deployment>(OPS.deploy, { path: this.path, body }, "Going live");
+    return this.client.json<Deployment>("create_asset_deployment", { path: this.path, body }, "Going live");
   }
 
   /**
@@ -367,7 +368,7 @@ export class AssetStore {
     do {
       // Later pages keep to the first one's version, also when another goes live meanwhile.
       const query = { limit: "100", ...(version !== undefined ? { version: String(version) } : ref ? { version: ref } : {}), ...(cursor ? { cursor } : {}) };
-      const page = await this.retry(() => this.client.json<{ version: number; data: AssetFile[]; next_cursor: string | null }>(OPS.gameFiles, { path: this.path, query }, "Listing the game's files"));
+      const page = await this.retry(() => this.client.json<{ version: number; data: AssetFile[]; next_cursor: string | null }>("list_game_files", { path: this.path, query }, "Listing the game's files"));
       version = page.version;
       files.push(...page.data.map(({ path, sha256, size }) => ({ path, sha256, size })));
       cursor = page.next_cursor;
@@ -381,10 +382,10 @@ export class AssetStore {
   private async links(files: AssetFile[]): Promise<Map<string, string>> {
     if (this.game) {
       const { version, paths } = this.game;
-      const { data } = await this.post<{ data: { sha256?: string; url?: string }[] }>(OPS.gameDownloads, { version, paths: files.map((f) => paths.get(f.sha256)!) }, "Preparing the download");
+      const { data } = await this.post<{ data: { sha256?: string; url?: string }[] }>("sign_game_file_downloads", { version, paths: files.map((f) => paths.get(f.sha256)!) }, "Preparing the download");
       return new Map(data.flatMap((d) => (d.url && d.sha256 ? [[d.sha256, d.url] as const] : [])));
     }
-    const { data } = await this.post<{ data: { sha256: string; url?: string; error?: { code: string } }[] }>(OPS.downloads, { sha256: files.map((f) => f.sha256) }, "Preparing the download");
+    const { data } = await this.post<{ data: { sha256: string; url?: string; error?: { code: string } }[] }>("sign_asset_content_downloads", { sha256: files.map((f) => f.sha256) }, "Preparing the download");
     return new Map(data.flatMap((d) => (d.url ? [[d.sha256, d.url] as const] : [])));
   }
 

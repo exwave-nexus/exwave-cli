@@ -497,6 +497,15 @@ describe("exwave deploy assets", () => {
     expect([prompt.asked.length, s.live!.version, paths()]).toEqual([2, 2, ["Levels/a", "Levels/x"]]);
   });
 
+  it("asks again with the same key when an answer is lost, so that no second version is made", async () => {
+    s.loseVersions = 2;
+    await assets(game({ "Levels/a": "a" }), ["push"], {});
+    const keys = s.calls.filter((c) => c.method === "POST" && c.url === "/versions").map((c) => c.headers["idempotency-key"]);
+    expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(keys.slice(0, 3)).toEqual([keys[0], keys[0], keys[0]]);
+    expect(s.versions).toHaveLength(1);
+  });
+
   it("a member sends files, and learns who makes them live", async () => {
     s.memberKey = true;
     const studio: FakeOrg = { key: "exn_cli_studio", org: { id: "org-1", slug: "studio", name: "Studio" }, platforms: [{ id: P1, slug: "hollow-reach", name: "Hollow Reach" }] };

@@ -497,6 +497,23 @@ describe("exwave deploy assets", () => {
     expect([prompt.asked.length, s.live!.version, paths()]).toEqual([2, 2, ["Levels/a", "Levels/x"]]);
   });
 
+  it("a member sends files, and learns who makes them live", async () => {
+    s.memberKey = true;
+    const studio: FakeOrg = { key: "exn_cli_studio", org: { id: "org-1", slug: "studio", name: "Studio" }, platforms: [{ id: P1, slug: "hollow-reach", name: "Hollow Reach" }] };
+    const nexus = fakeNexus([studio]).fetch;
+    const fetch = ((input, init) => (/\/assets|storage.test/.test(String(input)) ? s.fetch(input, init) : nexus(input, init))) as typeof globalThis.fetch;
+    const member = testContext({ fetch, login: loginFor([studio]) });
+    write(member.cwd, "exwave.toml", `game = "hollow-reach"\n${FOLDERS}`);
+    write(member.cwd, "Levels/a", "a");
+    await assets(member, ["push"], {});
+    await expect(assets(member, ["push"], { name: "1.4" })).rejects.toThrow(/Only an owner or an admin.*can name a version. Run the command without --name/);
+    await expect(deploy(member, { yes: true })).rejects.toThrow(/Only an owner or an admin of the organization can make files live. Version 1 is in Exwave: ask one of them to run exwave deploy assets/);
+    expect(said(member)).toMatch(/1 file \(1 added\), nothing is live yet/);
+    await expect(deploy(game({ "Levels/a": "a" }), { yes: true })).rejects.toThrow(/EXWAVE_API_KEY may not make files live: it needs assets: write/);
+    s.enabled = false;
+    await expect(assets(member, ["push"], { location: "fr" })).rejects.toThrow(/can turn on Asset Storage/);
+  });
+
   it("a build machine deploys complete folders", async () => {
     await deploy(game({ "Levels/a": "a", "Levels/old": "o" }), { yes: true });
     const ci = game({ "Levels/a": "a2" });

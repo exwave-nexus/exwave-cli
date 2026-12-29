@@ -41,6 +41,7 @@ Flags:
                                    that are not in them go
   --yes                            Do not ask
 
+Everyone in the organization can push and pull. Only owners and admins make files live.
 Only your team gets these files. Players get the ones with a tag that [access] in ${PROJECT_FILE}
 opens, once they are live: exwave deploy assets, which asks what it needs the first time.
 In [access], "players" is every player, "servers" your game servers, and any other name a
@@ -88,6 +89,17 @@ async function openStore(ctx: Context, config: Config, flags: AssetsFlags): Prom
   return new AssetStore(client, config.platform!, ctx.fetch, ctx.sleep);
 }
 
+/** Members of an organization can send files. What players get is for its owners and admins: says so, instead of a bare refusal. */
+async function forAdmins<T>(ctx: Context, what: string, instead: string, work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (e) {
+    if (!(e instanceof CliError) || e.apiError?.code !== "forbidden") throw e;
+    if (ctx.env.EXWAVE_API_KEY) throw new CliError(`EXWAVE_API_KEY may not ${what}: it needs assets: write.`, EXIT.forbidden);
+    throw new CliError(`Only an owner or an admin of the organization can ${what}.${instead}`, EXIT.forbidden);
+  }
+}
+
 /** Turns Asset Storage on the first time: the location cannot change later, so the person picks it. */
 async function ensureStorage(ctx: Context, store: AssetStore, flags: AssetsFlags): Promise<Storage> {
   const storage = await store.storage();
@@ -98,7 +110,7 @@ async function ensureStorage(ctx: Context, store: AssetStore, flags: AssetsFlags
     if (!ctx.prompt) throw new UsageError("This game does not use Asset Storage yet. Run exwave assets push --location fr (or eu) once; the location cannot change later.");
     location = LOCATIONS[await ctx.prompt.select("Where should this game's files live? It cannot change later.", LOCATIONS)]!.id;
   }
-  const enabled = await store.enable(location);
+  const enabled = await forAdmins(ctx, "turn on Asset Storage", "", store.enable(location));
   ui(ctx.out).ok(`Turned on Asset Storage (${LOCATIONS.find((l) => l.id === location)!.label})`);
   return enabled;
 }
@@ -153,7 +165,10 @@ async function send(ctx: Context, store: AssetStore, s: Sending, flags: AssetsFl
   const origin = originOf(p, s.repo);
   const words = { ...origin, ...(flags.name === undefined ? {} : { name: flags.name }) };
   const bar = progress(ctx);
-  const { version, sent } = await settled(ctx, s, { force: flags.force, ask: !flags.yes }, () => store.register(s.change, words, sourceOf(s, s.disk), bar.start)).finally(bar.stop);
+  const { version, sent } = await settled(ctx, s, { force: flags.force, ask: !flags.yes }, () => {
+    const made = store.register(s.change, words, sourceOf(s, s.disk), bar.start);
+    return flags.name === undefined ? made : forAdmins(ctx, "name a version", " Run the command without --name.", made);
+  }).finally(bar.stop);
   showChanges(ctx, s);
   markSent(state, s.change, s.disk);
   state.save();
@@ -757,8 +772,9 @@ export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Pro
   };
 
   let version: Version | undefined;
+  const live = <T>(work: Promise<T>) => forAdmins(ctx, "make files live", ` ${version ? `Version ${version.number} is in Exwave: ask one of them to run exwave deploy assets.` : "Send your files for the team with: exwave assets push"}`, work);
   /** The files on this disk before they are sent, then the version made from them. */
-  const compare = () => (version ? store.compare({ version: version.number, ...settings }) : settled(ctx, s, { ask: !flags.yes }, () => store.compare({ ...s.change, ...settings })));
+  const compare = () => (version ? live(store.compare({ version: version.number, ...settings })) : settled(ctx, s, { ask: !flags.yes }, () => live(store.compare({ ...s.change, ...settings }))));
   const compareAndAsk = async (c: Comparison): Promise<Comparison> => {
     if (!c.changed) return c;
     showComparison(ctx, c);
@@ -773,7 +789,7 @@ export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Pro
   let compared = await compareAndAsk(await compare());
   return {
     async run() {
-      const live = (version: number, changed: boolean, id?: string) => {
+      const done = (version: number, changed: boolean, id?: string) => {
         if (ctx.out.json) printJson(ctx.out, { version, changed, deployment: id ?? null, files: compared.files });
         else u.ok(`Assets version ${version} is ${changed ? "" : "already "}live: ${count(compared.files.total)}`);
       };
@@ -781,7 +797,7 @@ export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Pro
       if (already()) {
         await placeTheirs(ctx, store, s);
         s.state.save();
-        return live(compared.live!.version!, false);
+        return done(compared.live!.version!, false);
       }
       const made = await send(ctx, store, s, flags);
       version = made.version;
@@ -794,14 +810,14 @@ export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Pro
       const { message, ...words } = made.origin;
       for (let round = 0; ; round++) {
         try {
-          const d = await store.deploy({ version: version.number, ...settings, expected_live: compared.live?.id ?? null, ...(undo ? { undo_nexus_changes: true as const } : {}), ...words });
-          return live(d.version, d.id !== compared.live?.id, d.id);
+          const d = await live(store.deploy({ version: version.number, ...settings, expected_live: compared.live?.id ?? null, ...(undo ? { undo_nexus_changes: true as const } : {}), ...words }));
+          return done(d.version, d.id !== compared.live?.id, d.id);
         } catch (e) {
           const code = e instanceof CliError ? e.apiError?.code : undefined;
           if ((code !== "live_changed" && code !== "undoes_nexus_changes") || round === 2) throw e;
           u.warn("Something was changed in the meantime. Here is the new comparison:");
           compared = await compareAndAsk(await compare());
-          if (already()) return live(compared.live!.version!, false);
+          if (already()) return done(compared.live!.version!, false);
         }
       }
     },

@@ -44,6 +44,8 @@ export class FakeAssets {
   offline = false;
   /** A key made for game servers: only the routes for game files. */
   serverKey = false;
+  /** A member's key: sends and gets versions, nothing else. */
+  memberKey = false;
   /** Runs before a deployment is made, to let something else go live first. */
   beforeDeploy?: () => void;
   /** Runs after a comparison, to let a colleague push first. */
@@ -175,6 +177,7 @@ export class FakeAssets {
     const path = url.pathname.replace(/^\/v1\/platforms\/[^/]+\/assets/, "");
     this.calls.push({ method, url: path, headers: {}, body });
     const storage = () => Response.json({ location: this.location, access_mode: "read_write", quota_bytes: 1e9, used_bytes: 0 });
+    if (this.memberKey && (path === "/deployments" || path.startsWith("/game-files") || (path === "/storage" && method === "PUT") || (path === "/versions" && body?.name))) return this.error(403, "forbidden");
     if (path === "/storage" && method === "PUT") {
       this.enabled = true;
       this.location = body.location;

@@ -151,6 +151,7 @@ More, one command per API operation: exwave api logs --help`,
 
   --tag <name>                 Server: the image tag (default: from git describe --tags)
   --name <name>                Assets: name the version, such as 1.4
+  -m, --message <text>         Assets: say what changed, for your team
   --complete                   Assets, on a build machine: the folders here are complete, so
                                files that are not in them go
   --dry-run                    Assets: say what would change and who would get what, change nothing
@@ -223,6 +224,7 @@ function parse(argv: string[]) {
       "no-activate": { type: "boolean" },
       "source-version": { type: "string" },
       yes: { type: "boolean", short: "y" },
+      message: { type: "string", short: "m" },
       follow: { type: "boolean", short: "f" },
       since: { type: "string" },
       level: { type: "string", multiple: true },
@@ -367,6 +369,7 @@ export async function main(
           sourceVersion: v["source-version"],
           tag: v.tag,
           name: v.name,
+          message: v.message,
           undoNexusChanges: v["undo-nexus-changes"],
           dryRun: v["dry-run"],
           complete: v.complete,
@@ -386,6 +389,7 @@ export async function main(
           versions: v.versions,
           complete: v.complete,
           name: v.name,
+          message: v.message,
         });
         return 0;
       case "server":

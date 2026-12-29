@@ -678,7 +678,7 @@ export const OPERATIONS: Operation[] = [
   "id": "complete_asset_contents",
   "method": "POST",
   "path": "/v1/platforms/{platform}/assets/contents/complete",
-  "summary": "Checks that contents arrived, after sending them. Only then can a version have them.",
+  "summary": "Finishes uploading contents: checks that they arrived.",
   "pathParams": [
    {
     "name": "platform",
@@ -712,7 +712,7 @@ export const OPERATIONS: Operation[] = [
   "id": "sign_asset_content_downloads",
   "method": "POST",
   "path": "/v1/platforms/{platform}/assets/contents/downloads",
-  "summary": "Gives download links for contents, for the team.",
+  "summary": "Gives download links for contents of any version, for the team.",
   "pathParams": [
    {
     "name": "platform",
@@ -754,7 +754,7 @@ export const OPERATIONS: Operation[] = [
   "id": "sign_asset_content_uploads",
   "method": "POST",
   "path": "/v1/platforms/{platform}/assets/contents/uploads",
-  "summary": "Gives a link to send each content that isn't stored yet, and reserves its space. The provider refuses bytes that don't …",
+  "summary": "Gives links to upload the contents that aren't stored yet.",
   "pathParams": [
    {
     "name": "platform",
@@ -825,7 +825,7 @@ export const OPERATIONS: Operation[] = [
   "id": "create_asset_deployment",
   "method": "POST",
   "path": "/v1/platforms/{platform}/assets/deployments",
-  "summary": "Makes a version, tags and access rules live, in one step for everybody.",
+  "summary": "Makes a version of the assets live, with its tags and access rules.",
   "pathParams": [
    {
     "name": "platform",
@@ -903,7 +903,7 @@ export const OPERATIONS: Operation[] = [
   "id": "get_asset_deployment",
   "method": "GET",
   "path": "/v1/platforms/{platform}/assets/deployments/{deployment}",
-  "summary": "One deployment, by its ID, or `live` for the live one. It says how many files each can download.",
+  "summary": "Gets one deployment, by its ID, or `live` for what is live now.",
   "pathParams": [
    {
     "name": "platform",
@@ -931,7 +931,7 @@ export const OPERATIONS: Operation[] = [
   "id": "preview_asset_deployment",
   "method": "POST",
   "path": "/v1/platforms/{platform}/assets/deployments/preview",
-  "summary": "What would change if a version, tags and access rules went live. It changes nothing.",
+  "summary": "Compares a version, tags and access rules with what is live. It changes nothing.",
   "pathParams": [
    {
     "name": "platform",
@@ -1041,7 +1041,7 @@ export const OPERATIONS: Operation[] = [
   "id": "list_game_files",
   "method": "GET",
   "path": "/v1/platforms/{platform}/assets/game-files",
-  "summary": "Lists the files that are open to the caller: a player, or a game server with a key.",
+  "summary": "Lists the live files that a game server or a player can download.",
   "pathParams": [
    {
     "name": "platform",
@@ -1090,7 +1090,7 @@ export const OPERATIONS: Operation[] = [
   "id": "sign_game_file_downloads",
   "method": "POST",
   "path": "/v1/platforms/{platform}/assets/game-files/downloads",
-  "summary": "Gives download links for files that are open to the caller. The bytes come from the storage provider: send the request …",
+  "summary": "Gives links to download live files.",
   "pathParams": [
    {
     "name": "platform",
@@ -1142,7 +1142,7 @@ export const OPERATIONS: Operation[] = [
   "id": "list_asset_file_history",
   "method": "GET",
   "path": "/v1/platforms/{platform}/assets/history",
-  "summary": "What happened to one file, the newest change first.",
+  "summary": "Shows who changed a file and when, the newest change first.",
   "pathParams": [
    {
     "name": "platform",
@@ -1411,7 +1411,7 @@ export const OPERATIONS: Operation[] = [
   "id": "get_asset_storage",
   "method": "GET",
   "path": "/v1/platforms/{platform}/assets/storage",
-  "summary": "Storage of a platform: its location, quota, usage and state.",
+  "summary": "Gets a platform's Asset Storage: its location, quota, usage and state.",
   "pathParams": [
    {
     "name": "platform",
@@ -1428,7 +1428,7 @@ export const OPERATIONS: Operation[] = [
   "id": "update_asset_storage",
   "method": "PATCH",
   "path": "/v1/platforms/{platform}/assets/storage",
-  "summary": "Changes how long old versions of the project files are kept.",
+  "summary": "Changes how long old versions of the assets are kept.",
   "pathParams": [
    {
     "name": "platform",
@@ -1460,7 +1460,7 @@ export const OPERATIONS: Operation[] = [
   "id": "enable_asset_storage",
   "method": "PUT",
   "path": "/v1/platforms/{platform}/assets/storage",
-  "summary": "Enables storage in a location. Repeating it with the same location changes nothing and answers 200.",
+  "summary": "Turns on Asset Storage in a location.",
   "pathParams": [
    {
     "name": "platform",
@@ -1595,7 +1595,7 @@ export const OPERATIONS: Operation[] = [
   "id": "get_asset_daily_usage",
   "method": "GET",
   "path": "/v1/platforms/{platform}/assets/usage/daily",
-  "summary": "What players and game servers downloaded of the project files, by day. A download counts when its link is given. Not fo…",
+  "summary": "What players and game servers downloaded of the assets, by day.",
   "pathParams": [
    {
     "name": "platform",
@@ -1619,7 +1619,7 @@ export const OPERATIONS: Operation[] = [
   "id": "list_asset_versions",
   "method": "GET",
   "path": "/v1/platforms/{platform}/assets/versions",
-  "summary": "Lists versions, the newest first, with those made on branches.",
+  "summary": "Lists the versions of the assets, the newest first, with those made on Git branches.",
   "pathParams": [
    {
     "name": "platform",
@@ -1650,7 +1650,7 @@ export const OPERATIONS: Operation[] = [
   "id": "create_asset_version",
   "method": "POST",
   "path": "/v1/platforms/{platform}/assets/versions",
-  "summary": "Makes a version from what changed. A colleague's change to the same file is never overwritten without a word: send what…",
+  "summary": "Makes a new version of the assets from the files that changed.",
   "pathParams": [
    {
     "name": "platform",
@@ -1723,7 +1723,7 @@ export const OPERATIONS: Operation[] = [
   "id": "delete_asset_version",
   "method": "DELETE",
   "path": "/v1/platforms/{platform}/assets/versions/{version}",
-  "summary": "Deletes a version. Files that no other version has go with it. It can't be undone.",
+  "summary": "Deletes a version. It can't be undone.",
   "pathParams": [
    {
     "name": "platform",
@@ -1742,7 +1742,7 @@ export const OPERATIONS: Operation[] = [
   "id": "get_asset_version",
   "method": "GET",
   "path": "/v1/platforms/{platform}/assets/versions/{version}",
-  "summary": "One version, by its number, its name, `latest` or `live`.",
+  "summary": "Gets one version, by its number, its name, `latest` or `live`.",
   "pathParams": [
    {
     "name": "platform",
@@ -1763,7 +1763,7 @@ export const OPERATIONS: Operation[] = [
   "id": "update_asset_version",
   "method": "PATCH",
   "path": "/v1/platforms/{platform}/assets/versions/{version}",
-  "summary": "Names a version, or takes its name away.",
+  "summary": "Names a version, such as `1.4`, or takes its name away.",
   "pathParams": [
    {
     "name": "platform",
@@ -4445,7 +4445,7 @@ export const OPERATIONS: Operation[] = [
   "id": "delete_player_file",
   "method": "DELETE",
   "path": "/v1/platforms/{platform}/player-files",
-  "summary": "Deletes a file of a player and frees its space.",
+  "summary": "Deletes a player's file and frees its space.",
   "pathParams": [
    {
     "name": "platform",
@@ -4473,7 +4473,7 @@ export const OPERATIONS: Operation[] = [
   "id": "list_player_files",
   "method": "GET",
   "path": "/v1/platforms/{platform}/player-files",
-  "summary": "Lists player files. A player gets their own.",
+  "summary": "Lists the files of one player, or of every player.",
   "pathParams": [
    {
     "name": "platform",
@@ -4516,7 +4516,7 @@ export const OPERATIONS: Operation[] = [
   "id": "sign_player_file_downloads",
   "method": "POST",
   "path": "/v1/platforms/{platform}/player-files/downloads",
-  "summary": "Gives download links for files of one player.",
+  "summary": "Gives links to download files of one player.",
   "pathParams": [
    {
     "name": "platform",
@@ -4562,7 +4562,7 @@ export const OPERATIONS: Operation[] = [
   "id": "list_player_file_folders",
   "method": "GET",
   "path": "/v1/platforms/{platform}/player-files/folders",
-  "summary": "Lists the folders for player files, by name. A platform has at most 64.",
+  "summary": "Lists the folders for cloud saves, by name.",
   "pathParams": [
    {
     "name": "platform",
@@ -4593,7 +4593,7 @@ export const OPERATIONS: Operation[] = [
   "id": "delete_player_file_folder",
   "method": "DELETE",
   "path": "/v1/platforms/{platform}/player-files/folders/{folder}",
-  "summary": "Deletes an empty folder. One with files answers `folder_not_empty`.",
+  "summary": "Deletes an empty folder.",
   "pathParams": [
    {
     "name": "platform",
@@ -4612,7 +4612,7 @@ export const OPERATIONS: Operation[] = [
   "id": "set_player_file_folder",
   "method": "PUT",
   "path": "/v1/platforms/{platform}/player-files/folders/{folder}",
-  "summary": "Makes a folder for player files, or changes who reads and writes it. It counts at once. Players who use more than a new…",
+  "summary": "Makes a folder for cloud saves, or changes who can read and write it.",
   "pathParams": [
    {
     "name": "platform",
@@ -4685,7 +4685,7 @@ export const OPERATIONS: Operation[] = [
   "id": "sign_player_file_upload",
   "method": "POST",
   "path": "/v1/platforms/{platform}/player-files/uploads",
-  "summary": "Gives a link to send a file to. The file that is there stays until the upload is completed, and the last upload complet…",
+  "summary": "Gives a link to save a player's file.",
   "pathParams": [
    {
     "name": "platform",
@@ -4732,7 +4732,7 @@ export const OPERATIONS: Operation[] = [
   "id": "complete_player_file_upload",
   "method": "POST",
   "path": "/v1/platforms/{platform}/player-files/uploads/{upload_id}/complete",
-  "summary": "Turns the bytes that were sent into the file. When the size is wrong (`size_mismatch`), the file that was there stays. …",
+  "summary": "Finishes saving a player's file, once its bytes are sent.",
   "pathParams": [
    {
     "name": "platform",
@@ -4753,7 +4753,7 @@ export const OPERATIONS: Operation[] = [
   "id": "get_player_file_usage",
   "method": "GET",
   "path": "/v1/platforms/{platform}/player-files/usage",
-  "summary": "How much space the files of one player take in each folder.",
+  "summary": "How much space one player's files take in each folder.",
   "pathParams": [
    {
     "name": "platform",
@@ -4777,7 +4777,7 @@ export const OPERATIONS: Operation[] = [
   "id": "get_player_file_daily_usage",
   "method": "GET",
   "path": "/v1/platforms/{platform}/player-files/usage/daily",
-  "summary": "How many player files were saved and read, by day. Not for billing.",
+  "summary": "How many player files were saved and read, by day.",
   "pathParams": [
    {
     "name": "platform",

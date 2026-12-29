@@ -26,6 +26,7 @@ export interface DeployTaskFlags extends TaskFlags {
   /** A name for the assets version. */
   name?: string;
   undoNexusChanges?: boolean;
+  message?: string;
   dryRun?: boolean;
   complete?: boolean;
   location?: string;
@@ -56,6 +57,7 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
   if (project?.server) declared.push("server");
   const wanted = parts.length > 0 ? PARTS.filter((p) => parts.includes(p)) : declared;
   if (flags.name !== undefined && wanted.length > 0 && !wanted.includes("assets")) throw new UsageError("--name names a version of the assets, and this deploys none.");
+  if (flags.message !== undefined && wanted.length > 0 && !wanted.includes("assets")) throw new UsageError("--message is about a version of the assets, and this deploys none.");
   if (flags.dryRun && wanted.some((p) => p !== "assets")) throw new UsageError("--dry-run is for the assets only: exwave deploy assets --dry-run. Nothing was deployed.");
   if (wanted.length === 0) {
     throw new CliError(`Nothing to deploy: ${project ? `${PROJECT_FILE} declares no [functions], [assets] or [server]` : `no ${PROJECT_FILE} here (run exwave init)`}.`, EXIT.usage);
@@ -86,7 +88,7 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
   const assetLines: string[] = [];
   if (wanted.includes("assets")) {
     const c = gather ? { ...ctx, out: { ...ctx.out, out: (l: string) => assetLines.push(l) } } : ctx;
-    files = await prepareAssetsDeploy(c, { platform: flags.platform, env: flags.env, org: flags.org, location: flags.location, yes: flags.yes, name: flags.name, undoNexusChanges: flags.undoNexusChanges, dryRun: flags.dryRun, complete: flags.complete });
+    files = await prepareAssetsDeploy(c, { platform: flags.platform, env: flags.env, org: flags.org, location: flags.location, yes: flags.yes, name: flags.name, message: flags.message, undoNexusChanges: flags.undoNexusChanges, dryRun: flags.dryRun, complete: flags.complete });
   }
   if (wanted.includes("functions")) {
     await part("functions", (c) => deployFunctions(config, [], c.env, c.out, { activate: true, sourceVersion: flags.sourceVersion, ...opts }));

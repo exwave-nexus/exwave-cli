@@ -5,7 +5,7 @@ import type { AssetFile } from "../assets/files.js";
 import { DEFAULT_LOCK, readLock, writeLock } from "../assets/lock.js";
 import { assertFolder, assertNoLinks, type AssetsProject, assetsProject, cleanFolder, editProjectFile, loadAssets, requireAssets } from "../assets/project.js";
 import { assertFlags, changesHere, completeFolders, markSent, type Outgoing, settled } from "../assets/push.js";
-import { originOf, Repo, writeGitignore } from "../assets/repo.js";
+import { originOf, Repo, settingsCommit, writeGitignore } from "../assets/repo.js";
 import { LocalState } from "../assets/state.js";
 import { AssetStore, type Comparison, names, type Progress, type Settings, type Source, type Storage, type Version } from "../assets/store.js";
 import { setTomlKey } from "../assets/toml.js";
@@ -33,6 +33,7 @@ export const ASSETS_HELP = `exwave assets: big files in versions
 Flags:
   --location fr|eu                 Where to keep the files, the first time (it cannot change later)
   --name <name>                    push: name the version, such as 1.4
+  -m, --message <text>             push: say what changed, for your team
   --dry-run                        push: say what would be sent, send nothing (deploy assets
                                    --dry-run also says who would get what)
   --force                          pull: replace files you changed here (only if Exwave has your
@@ -61,6 +62,8 @@ export interface AssetsFlags extends TaskFlags {
   name?: string;
   /** The person agrees to undo what was changed in Nexus. */
   undoNexusChanges?: boolean;
+  /** What the person says about the version. */
+  message?: string;
 }
 
 const LOCATIONS = [
@@ -163,7 +166,7 @@ function showChanges(ctx: Context, s: Sending): void {
 async function send(ctx: Context, store: AssetStore, s: Sending, flags: AssetsFlags): Promise<{ version: Version; sent: AssetFile[]; origin: ReturnType<typeof originOf> }> {
   const { state, p } = s;
   const u = ui(ctx.out);
-  const origin = originOf(p, s.repo);
+  const origin = { ...originOf(p, s.repo, ctx.env), ...(flags.message ? { message: flags.message } : {}) };
   const words = { ...origin, ...(flags.name === undefined ? {} : { name: flags.name }) };
   const bar = progress(ctx);
   const { version, sent } = await settled(ctx, s, { force: flags.force, ask: !flags.yes }, () => {
@@ -260,7 +263,9 @@ async function push(ctx: Context, flags: AssetsFlags): Promise<void> {
   const u = ui(ctx.out);
   await firstFolder(ctx, flags, false);
   const p = requireAssets(ctx, flags);
-  const s = await readChanges(ctx, start(ctx, p), flags);
+  const w = start(ctx, p);
+  if (!flags.dryRun) await checkGitignore(ctx, w, flags);
+  const s = await readChanges(ctx, w, flags);
   s.state.save();
   const store = await openStore(ctx, p.config, flags);
   u.info(`Pushing assets to ${targetName(p.config)}`);
@@ -471,6 +476,7 @@ async function pull(ctx: Context, ref: string | undefined, flags: AssetsFlags): 
     throw e;
   }
   const { number } = version;
+  await checkGitignore(ctx, w, flags);
   const listed = (await store.versionFiles(number)).map(({ path, sha256, size }) => ({ path, sha256, size }));
   ui(ctx.out).info(`Getting version ${number} from ${targetName(p.config)}`);
   const r = await sync(ctx, w, async () => store, listed, { force: flags.force });
@@ -503,7 +509,7 @@ function fromRoot(ctx: Context, root: string, path: string): string {
 }
 
 /** In a Git repository, offers to keep the assets folders out of Git: all of each folder, Unity's .meta files too. */
-async function offerGitignore(ctx: Context, p: AssetsProject, repo: Repo | undefined, flags: AssetsFlags): Promise<void> {
+async function offerGitignore(ctx: Context, { p, repo, state }: Work, flags: AssetsFlags): Promise<void> {
   if (!repo) return;
   const u = ui(ctx.out);
   const folders = p.single === undefined ? p.folders : [p.single];
@@ -512,6 +518,8 @@ async function offerGitignore(ctx: Context, p: AssetsProject, repo: Repo | undef
   if (open.length + tracked.length === 0) return;
   const also = tracked.length > 0 ? ` Git's next commit then leaves out ${count(tracked.length)} it has today; they stay on your disk.` : "";
   if (!flags.yes && !(await ctx.prompt?.confirm(`Keep ${folders.join(", ")} out of Git, since Exwave has the files?${also}`, true))) {
+    state.gitKeeps = Boolean(ctx.prompt);
+    state.save();
     return u.warn(`Git keeps ${folders.join(", ")} too. To stop that: exwave assets add ${folders.join(" ")} --yes`);
   }
   if (open.length > 0 && writeGitignore(p.root, folders)) u.ok(`Added ${folders.join(", ")} to .gitignore`);
@@ -562,7 +570,7 @@ async function add(ctx: Context, given: string[], flags: AssetsFlags): Promise<v
     w.state.save();
   }
 
-  await offerGitignore(ctx, p, w.repo, flags);
+  await offerGitignore(ctx, w, flags);
 
   // The first push works at once when the game's storage is on. Marking a folder works without a network too.
   try {
@@ -703,7 +711,17 @@ async function firstFolder(ctx: Context, flags: AssetsFlags, live: boolean): Pro
   editProjectFile(root, (text) => edits.reduce((t, [table, key, value]) => setTomlKey(t, table, key, value, PROJECT_FILE), text));
   u.ok(`Wrote your answers to ${PROJECT_FILE}. You can change them there.`);
   const p = requireAssets(ctx, flags);
-  await offerGitignore(ctx, p, Repo.open(p.root, ctx.env, ctx.cwd), flags);
+  await offerGitignore(ctx, start(ctx, p), flags);
+}
+
+/** The folder can be older than the repository. Asks once: `git add` would put the large files in a commit. */
+async function checkGitignore(ctx: Context, w: Work, flags: AssetsFlags): Promise<void> {
+  if (!w.repo || ctx.env.CI || w.state.gitKeeps) return;
+  const folders = w.p.single === undefined ? w.p.folders : [w.p.single];
+  if (folders.every((f) => w.repo!.ignores(f))) return;
+  // --yes is about sending and going live, not about changing what Git does.
+  if (ctx.prompt && !flags.yes) return offerGitignore(ctx, w, flags);
+  ui(ctx.out).warn(`Git does not leave out ${folders.join(", ")}: git add would put the files in a commit too. To change that: exwave assets add ${folders.join(" ")} --yes`);
 }
 
 async function pickGroups(ctx: Context, config: Config, flags: AssetsFlags): Promise<string[]> {
@@ -756,7 +774,9 @@ export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Pro
   const u = ui(ctx.out);
   if (!flags.dryRun) await firstFolder(ctx, flags, true);
   const p = requireAssets(ctx, flags);
-  const s = await readChanges(ctx, start(ctx, p), flags);
+  const w = start(ctx, p);
+  if (!flags.dryRun) await checkGitignore(ctx, w, flags);
+  const s = await readChanges(ctx, w, flags);
   s.state.save();
   const store = await openStore(ctx, p.config, flags);
   if (!flags.dryRun) await ensureStorage(ctx, store, flags);
@@ -829,7 +849,7 @@ export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Pro
         u.warn("A colleague pushed in the meantime. Here is the new comparison:");
         compared = await compareAndAsk(now);
       }
-      const { message, ...words } = made.origin;
+      const { message, ...words } = { commit: settingsCommit(p, s.repo), ...made.origin };
       for (let round = 0; ; round++) {
         try {
           const d = await live(store.deploy({ version: version.number, ...settings, expected_live: compared.live?.id ?? null, ...(undo ? { undo_nexus_changes: true as const } : {}), ...words }));

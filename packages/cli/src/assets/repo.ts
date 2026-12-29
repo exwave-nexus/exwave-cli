@@ -80,6 +80,11 @@ export class Repo {
     return !main || !this.refsOf(main).some((ref) => this.try(["merge-base", "--is-ancestor", "HEAD", ref]) !== undefined);
   }
 
+  /** The name that this person's commits get. */
+  user(): string | undefined {
+    return this.env.GIT_AUTHOR_NAME || this.try(["config", "user.name"]) || undefined;
+  }
+
   /** The object of a file in a commit. */
   blob(at: string, file: string): string | undefined {
     return this.try(["rev-parse", "--verify", "--quiet", `${at}:${this.name(file)}`]) || undefined;
@@ -131,9 +136,20 @@ export function writeGitignore(root: string, folders: string[]): boolean {
   return true;
 }
 
-/** Where a version comes from: the branch, and the commit when exwave.toml is as committed. */
-export function originOf(p: AssetsProject, repo: Repo | undefined): Origin {
+/**
+ * Where a version comes from. A build is made from its commit. A person pushes before they
+ * commit, so the last commit is about something else, maybe by somebody else: only the
+ * branch and their own name count then.
+ */
+export function originOf(p: AssetsProject, repo: Repo | undefined, env: NodeJS.ProcessEnv): Origin {
   if (!repo) return {};
-  const head = repo.committed([join(p.root, PROJECT_FILE)]);
-  return { branch: repo.branch(), ...(head ? repo.origin(head) : {}) };
+  const branch = repo.branch();
+  if (!env.CI) return { branch, author: repo.user() };
+  const commit = settingsCommit(p, repo);
+  return { branch, ...(commit ? repo.origin(commit) : {}) };
+}
+
+/** The commit that has exwave.toml as it is here: the one whose tags and access rules go live. */
+export function settingsCommit(p: AssetsProject, repo: Repo | undefined): string | undefined {
+  return repo?.committed([join(p.root, PROJECT_FILE)]);
 }

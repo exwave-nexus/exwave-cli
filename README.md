@@ -117,6 +117,7 @@ The other commands:
 exwave assets add Art Levels               # keep these folders in Exwave
 exwave assets tag base-game Levels/Main    # say what files are, in exwave.toml
 exwave assets push                         # send new and changed files: a new version
+exwave assets push -m "New boss level"     # the same, and say what changed
 exwave deploy assets --name 1.4            # say who gets which files, ask, then go live
 exwave assets pull                         # on another machine: get the files (or: pull 1.4)
 exwave assets ls                           # what changed here (--versions: every version)

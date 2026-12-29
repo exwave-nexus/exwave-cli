@@ -175,6 +175,55 @@ describe("assets in a Git repository", () => {
     expect(said(ann)).toMatch(/stays on the Git branch dev until you merge it into main/);
   });
 
+  it("a push says who made it and what they say, not what the last commit was about", async () => {
+    const ann = await shared();
+    const bob = clone();
+    bob.env.GIT_AUTHOR_NAME = "Bob";
+    await assets(bob, ["pull"], {});
+    write(bob, "Art/boss", "boss");
+    await assets(bob, ["push"], {});
+    expect(s.versions.at(-1)).toMatchObject({ branch: "main", author: "Bob" });
+    expect(s.posts("/versions").at(-1)!.body).not.toHaveProperty("message");
+    expect(s.posts("/versions").at(-1)!.body).not.toHaveProperty("commit");
+    write(bob, "Art/boss", "boss 2");
+    await assets(bob, ["push"], { message: "New boss" });
+    expect(s.versions.at(-1)).toMatchObject({ message: "New boss", author: "Bob" });
+    // A build is made from its commit.
+    ann.env.CI = "true";
+    write(ann, "Art/build", "1");
+    await assets(ann, ["push"], {});
+    expect(s.versions.at(-1)).toMatchObject({ message: "Start", author: "Ann", commit: git(ann.cwd, "rev-parse", "HEAD").trim() });
+  });
+
+  it("offers to keep an older folder out of a new repository, and asks once", async () => {
+    const setup = (over: Partial<Context>) => {
+      const ctx = context(tempDir(), over);
+      write(ctx, "exwave.toml", `game = "${P1}"\n[assets]\nfolders = ["Art"]\n`);
+      write(ctx, "Art/a", "1");
+      git(ctx.cwd, "init", "--quiet", "-b", "main");
+      return ctx;
+    };
+    const yes = setup({ prompt: scriptedPrompt([], [true]) });
+    await assets(yes, ["push"], {});
+    expect(read(yes, ".gitignore")).toMatch(/^\/Art\/$/m);
+
+    const prompt = scriptedPrompt([], [false]);
+    const no = setup({ prompt });
+    await assets(no, ["push"], { force: true });
+    await assets(no, ["pull"], {});
+    expect(prompt.asked).toHaveLength(1);
+    expect(read(no, ".gitignore")).toBeUndefined();
+
+    const script = setup({});
+    await assets(script, ["push"], { force: true });
+    expect(said(script)).toMatch(/Git does not leave out Art.*exwave assets add Art --yes/);
+    expect(read(script, ".gitignore")).toBeUndefined();
+    const build = setup({});
+    build.env.CI = "true";
+    await assets(build, ["push"], { force: true });
+    expect(said(build)).not.toMatch(/leave out/);
+  });
+
   it("a commit without a branch counts as main's only when main has it", async () => {
     await shared();
     const ci = clone();

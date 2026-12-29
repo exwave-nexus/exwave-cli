@@ -19,6 +19,8 @@ interface StateFile {
   seen: Record<string, Seen>;
   /** By game: an env can send the same folders to a game of its own. */
   games: Record<string, GameState>;
+  /** The person wants Git to keep the assets folders too: do not ask again. */
+  gitKeeps?: boolean;
 }
 
 interface GameState {
@@ -66,6 +68,13 @@ export class LocalState {
     const temp = `${file}.${randomUUID().slice(0, 8)}`;
     writeFileSync(temp, JSON.stringify(this.data));
     renameSync(temp, file);
+  }
+
+  get gitKeeps(): boolean {
+    return this.data.gitKeeps === true;
+  }
+  set gitKeeps(keeps: boolean) {
+    this.data.gitKeeps = keeps || undefined;
   }
 
   private get here(): GameState {

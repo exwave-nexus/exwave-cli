@@ -338,9 +338,19 @@ export class AssetStore {
     return this.client.all<Version>("list_asset_versions", { path: this.path, query: { limit: String(Math.min(limit ?? 100, 100)) } }, "Listing versions", limit);
   }
 
+  /** Before Asset Storage is turned on, there is nothing to get: says so, instead of the bare answer. */
+  private async pushed<T>(work: Promise<T>): Promise<T> {
+    try {
+      return await work;
+    } catch (e) {
+      if (e instanceof CliError && e.apiError?.code === "storage_not_enabled") throw new CliError("Nothing was pushed for this game yet. Send your files with: exwave assets push", EXIT.notFound);
+      throw e;
+    }
+  }
+
   /** A version by its number or its name. */
   version(ref: string): Promise<Version> {
-    return this.client.json<Version>("get_asset_version", { path: { ...this.path, version: ref } }, `Reading version ${ref}`);
+    return this.pushed(this.client.json<Version>("get_asset_version", { path: { ...this.path, version: ref } }, `Reading version ${ref}`));
   }
 
   async versionFiles(number: number): Promise<VersionFile[]> {
@@ -368,7 +378,7 @@ export class AssetStore {
     do {
       // Later pages keep to the first one's version, also when another goes live meanwhile.
       const query = { limit: "100", ...(version !== undefined ? { version: String(version) } : ref ? { version: ref } : {}), ...(cursor ? { cursor } : {}) };
-      const page = await this.retry(() => this.client.json<{ version: number; data: AssetFile[]; next_cursor: string | null }>("list_game_files", { path: this.path, query }, "Listing the game's files"));
+      const page = await this.pushed(this.retry(() => this.client.json<{ version: number; data: AssetFile[]; next_cursor: string | null }>("list_game_files", { path: this.path, query }, "Listing the game's files")));
       version = page.version;
       files.push(...page.data.map(({ path, sha256, size }) => ({ path, sha256, size })));
       cursor = page.next_cursor;

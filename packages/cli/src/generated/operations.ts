@@ -612,6 +612,7 @@ export const OPERATIONS: Operation[] = [
   "method": "DELETE",
   "path": "/v1/platforms/{platform}/assets",
   "summary": "Deletes a file and frees its space.",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -634,6 +635,7 @@ export const OPERATIONS: Operation[] = [
   "method": "GET",
   "path": "/v1/platforms/{platform}/assets",
   "summary": "Lists files, in path order.",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -970,7 +972,7 @@ export const OPERATIONS: Operation[] = [
      },
      "files": {
       "type": "array",
-      "description": "Instead of `version`: files as for a new version, before anything is sent."
+      "description": "Instead of `version`: files as for a new version, before anything is sent. An empty list compares the newest version as it is."
      },
      "merge": {
       "type": "any"
@@ -1001,6 +1003,7 @@ export const OPERATIONS: Operation[] = [
   "method": "POST",
   "path": "/v1/platforms/{platform}/assets/downloads",
   "summary": "Signs download URLs for up to 100 files. Paths that fail are reported one by one.",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -1177,6 +1180,7 @@ export const OPERATIONS: Operation[] = [
   "method": "GET",
   "path": "/v1/platforms/{platform}/assets/rule-templates",
   "summary": "Lists the rule templates: common rules to start from.",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -1208,6 +1212,7 @@ export const OPERATIONS: Operation[] = [
   "method": "GET",
   "path": "/v1/platforms/{platform}/assets/rules",
   "summary": "Lists the platform's access rules, oldest first. A platform has at most 64.",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -1239,6 +1244,7 @@ export const OPERATIONS: Operation[] = [
   "method": "POST",
   "path": "/v1/platforms/{platform}/assets/rules",
   "summary": "Creates an access rule. Rules never overlap.",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -1290,6 +1296,7 @@ export const OPERATIONS: Operation[] = [
   "method": "DELETE",
   "path": "/v1/platforms/{platform}/assets/rules/{rule_id}",
   "summary": "Deletes a rule. Its files stay; players lose access to them.",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -1309,6 +1316,7 @@ export const OPERATIONS: Operation[] = [
   "method": "PATCH",
   "path": "/v1/platforms/{platform}/assets/rules/{rule_id}",
   "summary": "Replaces a rule's description and access. Its pattern never changes.",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -1351,6 +1359,7 @@ export const OPERATIONS: Operation[] = [
   "method": "POST",
   "path": "/v1/platforms/{platform}/assets/rules/test",
   "summary": "The rule tester: what a player with these groups may do on a path. Changes nothing.",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -1490,6 +1499,7 @@ export const OPERATIONS: Operation[] = [
   "method": "POST",
   "path": "/v1/platforms/{platform}/assets/uploads",
   "summary": "Reserves space for a file and returns a presigned PUT URL. The reservation counts against the quota until the upload co…",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -1539,7 +1549,8 @@ export const OPERATIONS: Operation[] = [
   "id": "complete_asset_upload",
   "method": "POST",
   "path": "/v1/platforms/{platform}/assets/uploads/{upload_id}/complete",
-  "summary": "Commits an upload after the PUT. The service checks the object's size; a wrong size deletes it (`size_mismatch`).",
+  "summary": "Commits an upload after the PUT. The service checks the object's size; with a wrong size (`size_mismatch`) the file tha…",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -4426,6 +4437,362 @@ export const OPERATIONS: Operation[] = [
     ]
    }
   },
+  "responseTypes": [
+   "application/json"
+  ]
+ },
+ {
+  "id": "delete_player_file",
+  "method": "DELETE",
+  "path": "/v1/platforms/{platform}/player-files",
+  "summary": "Deletes a file of a player and frees its space.",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The platform's ID or slug."
+   }
+  ],
+  "query": [
+   {
+    "name": "path",
+    "required": true,
+    "type": "string",
+    "description": "The folder and the name in it, such as `saves/slot1.sav`."
+   },
+   {
+    "name": "player",
+    "required": false,
+    "type": "string",
+    "description": "Whose file it is, `<method>:<id>`. Keys need it."
+   }
+  ],
+  "headers": [],
+  "responseTypes": []
+ },
+ {
+  "id": "list_player_files",
+  "method": "GET",
+  "path": "/v1/platforms/{platform}/player-files",
+  "summary": "Lists player files. A player gets their own.",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The platform's ID or slug."
+   }
+  ],
+  "query": [
+   {
+    "name": "folder",
+    "required": false,
+    "type": "string",
+    "description": "Only files in this folder."
+   },
+   {
+    "name": "player",
+    "required": false,
+    "type": "string",
+    "description": "Only files of this player, `<method>:<id>`. Without it, a key gets everybody's."
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "type": "string",
+    "description": "`next_cursor` from the previous page."
+   },
+   {
+    "name": "limit",
+    "required": false,
+    "type": "integer",
+    "description": "At most this many files (1 to 1,000, default 100)."
+   }
+  ],
+  "headers": [],
+  "responseTypes": [
+   "application/json"
+  ],
+  "list": true
+ },
+ {
+  "id": "sign_player_file_downloads",
+  "method": "POST",
+  "path": "/v1/platforms/{platform}/player-files/downloads",
+  "summary": "Gives download links for files of one player.",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The platform's ID or slug."
+   }
+  ],
+  "query": [],
+  "headers": [],
+  "body": {
+   "required": true,
+   "contentTypes": [
+    "application/json"
+   ],
+   "fields": {
+    "props": {
+     "expires_in_seconds": {
+      "type": "integer",
+      "description": "How long the links last: 900 by default, up to 604,800 (7 days). Players can't choose it."
+     },
+     "file_name": {
+      "type": "string",
+      "description": "The name a browser saves the file under. Only with one path."
+     },
+     "paths": {
+      "type": "array",
+      "description": "1 to 100 paths, each a folder and the name in it."
+     },
+     "player": {
+      "type": "string",
+      "description": "Whose files, `<method>:<id>`. Keys need it."
+     }
+    },
+    "required": [
+     "paths"
+    ]
+   }
+  },
+  "responseTypes": [
+   "application/json"
+  ]
+ },
+ {
+  "id": "list_player_file_folders",
+  "method": "GET",
+  "path": "/v1/platforms/{platform}/player-files/folders",
+  "summary": "Lists the folders for player files, by name. A platform has at most 64.",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The platform's ID or slug."
+   }
+  ],
+  "query": [
+   {
+    "name": "limit",
+    "required": false,
+    "type": "integer",
+    "description": "At most this many items (1 to 100, default 100)."
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "type": "string",
+    "description": "`next_cursor` from the previous page."
+   }
+  ],
+  "headers": [],
+  "responseTypes": [
+   "application/json"
+  ],
+  "list": true
+ },
+ {
+  "id": "delete_player_file_folder",
+  "method": "DELETE",
+  "path": "/v1/platforms/{platform}/player-files/folders/{folder}",
+  "summary": "Deletes an empty folder. One with files answers `folder_not_empty`.",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The platform's ID or slug."
+   },
+   {
+    "name": "folder",
+    "description": "The folder's name."
+   }
+  ],
+  "query": [],
+  "headers": [],
+  "responseTypes": []
+ },
+ {
+  "id": "set_player_file_folder",
+  "method": "PUT",
+  "path": "/v1/platforms/{platform}/player-files/folders/{folder}",
+  "summary": "Makes a folder for player files, or changes who reads and writes it. It counts at once. Players who use more than a new…",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The platform's ID or slug."
+   },
+   {
+    "name": "folder",
+    "description": "The folder's name: 1 to 63 lower-case letters, digits and `-`, such as `saves`."
+   }
+  ],
+  "query": [],
+  "headers": [],
+  "body": {
+   "required": true,
+   "contentTypes": [
+    "application/json"
+   ],
+   "fields": {
+    "props": {
+     "max_bytes_per_player": {
+      "type": "integer",
+      "description": "The space of each player, 1 to 5,000,000,000 bytes. Without it, a folder keeps the one it has, and a new one gives 50,000,000. Only with `write: owner`."
+     },
+     "read": {
+      "type": "string",
+      "description": "Who can read the files of a folder. The studio's servers and team always can.",
+      "enum": [
+       "owner",
+       "players",
+       "servers"
+      ]
+     },
+     "write": {
+      "type": "string",
+      "description": "Who can write the files of a folder. The studio's servers and team always can.",
+      "enum": [
+       "owner",
+       "servers"
+      ]
+     }
+    },
+    "required": [
+     "read",
+     "write"
+    ]
+   }
+  },
+  "responseTypes": [
+   "application/json"
+  ]
+ },
+ {
+  "id": "get_player_file_overview",
+  "method": "GET",
+  "path": "/v1/platforms/{platform}/player-files/overview",
+  "summary": "How much space the files of all players take, by folder.",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The platform's ID or slug."
+   }
+  ],
+  "query": [],
+  "headers": [],
+  "responseTypes": [
+   "application/json"
+  ]
+ },
+ {
+  "id": "sign_player_file_upload",
+  "method": "POST",
+  "path": "/v1/platforms/{platform}/player-files/uploads",
+  "summary": "Gives a link to send a file to. The file that is there stays until the upload is completed, and the last upload complet…",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The platform's ID or slug."
+   }
+  ],
+  "query": [],
+  "headers": [],
+  "body": {
+   "required": true,
+   "contentTypes": [
+    "application/json"
+   ],
+   "fields": {
+    "props": {
+     "content_type": {
+      "type": "string",
+      "description": "`application/octet-stream` when omitted."
+     },
+     "path": {
+      "type": "string",
+      "description": "The folder and the name in it, such as `saves/slot1.sav`."
+     },
+     "player": {
+      "type": "string",
+      "description": "Whose file it is, `<method>:<id>`. Keys need it."
+     },
+     "size": {
+      "type": "integer",
+      "description": "The file's exact size in bytes."
+     }
+    },
+    "required": [
+     "path",
+     "size"
+    ]
+   }
+  },
+  "responseTypes": [
+   "application/json"
+  ]
+ },
+ {
+  "id": "complete_player_file_upload",
+  "method": "POST",
+  "path": "/v1/platforms/{platform}/player-files/uploads/{upload_id}/complete",
+  "summary": "Turns the bytes that were sent into the file. When the size is wrong (`size_mismatch`), the file that was there stays. …",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The platform's ID or slug."
+   },
+   {
+    "name": "upload_id",
+    "description": "The upload's ID"
+   }
+  ],
+  "query": [],
+  "headers": [],
+  "responseTypes": [
+   "application/json"
+  ]
+ },
+ {
+  "id": "get_player_file_usage",
+  "method": "GET",
+  "path": "/v1/platforms/{platform}/player-files/usage",
+  "summary": "How much space the files of one player take in each folder.",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The platform's ID or slug."
+   }
+  ],
+  "query": [
+   {
+    "name": "player",
+    "required": false,
+    "type": "string",
+    "description": "Whose files, `<method>:<id>`. Keys need it."
+   }
+  ],
+  "headers": [],
+  "responseTypes": [
+   "application/json"
+  ]
+ },
+ {
+  "id": "get_player_file_daily_usage",
+  "method": "GET",
+  "path": "/v1/platforms/{platform}/player-files/usage/daily",
+  "summary": "How many player files were saved and read, by day. Not for billing.",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The platform's ID or slug."
+   }
+  ],
+  "query": [
+   {
+    "name": "days",
+    "required": false,
+    "type": "integer",
+    "description": "How many days, today included (1 to 90, default 30)."
+   }
+  ],
+  "headers": [],
   "responseTypes": [
    "application/json"
   ]

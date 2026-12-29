@@ -497,6 +497,24 @@ describe("exwave deploy assets", () => {
     expect([prompt.asked.length, s.live!.version, paths()]).toEqual([2, 2, ["Levels/a", "Levels/x"]]);
   });
 
+  it("--dry-run compares and changes nothing, also with --yes, and only for the assets", async () => {
+    const ctx = game({ "Levels/a": "a" });
+    await deployTask(ctx, ["assets"], { dryRun: true, yes: true });
+    expect(said(ctx)).toMatch(/nothing is live yet[^]*Would send 1 file \(1 B\). Nothing was changed/);
+    expect([s.versions, s.deployments]).toEqual([[], []]);
+    await expect(deployTask(ctx, ["functions", "assets"], { dryRun: true, yes: true })).rejects.toThrow(/--dry-run is for the assets only/);
+    s.enabled = false;
+    await expect(deployTask(ctx, ["assets"], { dryRun: true, yes: true, location: "fr" })).rejects.toThrow(/does not use Asset Storage yet/);
+    expect(s.enabled).toBe(false);
+    await expect(assets(ctx, ["pull"], {})).rejects.toThrow(/Nothing was pushed for this game yet/);
+  });
+
+  it("a build machine needs no right to list the organization's games", async () => {
+    const ctx = game({ "Levels/a": "a" });
+    await deployTask(ctx, ["assets"], { yes: true });
+    expect(s.live).toMatchObject({ version: 1 });
+  });
+
   it("asks again with the same key when an answer is lost, so that no second version is made", async () => {
     s.loseVersions = 2;
     await assets(game({ "Levels/a": "a" }), ["push"], {});

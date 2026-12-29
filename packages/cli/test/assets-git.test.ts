@@ -146,6 +146,8 @@ describe("assets in a Git repository", () => {
     git(ann.cwd, "merge", "-q", "boss");
     await assets(ann, ["push"], {});
     expect(s.versions.at(-1)).toMatchObject({ number: 3, merged: 2, on_branch: false });
+    // This disk has all of it already.
+    expect(said(ann)).not.toMatch(/changes from others/);
   });
 
   it("when Git cannot tell the main branch, every push makes the newest version", async () => {

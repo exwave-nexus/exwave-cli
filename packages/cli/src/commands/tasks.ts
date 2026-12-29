@@ -26,6 +26,7 @@ export interface DeployTaskFlags extends TaskFlags {
   /** A name for the assets version. */
   name?: string;
   undoNexusChanges?: boolean;
+  dryRun?: boolean;
   complete?: boolean;
   location?: string;
   yes?: boolean;
@@ -55,6 +56,7 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
   if (project?.server) declared.push("server");
   const wanted = parts.length > 0 ? PARTS.filter((p) => parts.includes(p)) : declared;
   if (flags.name !== undefined && wanted.length > 0 && !wanted.includes("assets")) throw new UsageError("--name names a version of the assets, and this deploys none.");
+  if (flags.dryRun && wanted.some((p) => p !== "assets")) throw new UsageError("--dry-run is for the assets only: exwave deploy assets --dry-run. Nothing was deployed.");
   if (wanted.length === 0) {
     throw new CliError(`Nothing to deploy: ${project ? `${PROJECT_FILE} declares no [functions], [assets] or [server]` : `no ${PROJECT_FILE} here (run exwave init)`}.`, EXIT.usage);
   }
@@ -76,13 +78,15 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
     if (gather) serverContext = { ...ctx, out: { ...ctx.out, out: (l) => serverLines.push(l) } };
     rollout = await prepareServerDeploy(serverContext, { platform: flags.platform, env: flags.env, org: flags.org, tag: flags.tag, yes: flags.yes, immediate: flags.immediate });
   }
-  await bindRemote(ctx, config, flags);
+  // Asset Storage takes the game's name as it is. A build machine's key may only write assets, and not list games.
+  const known = ctx.env.EXWAVE_API_KEY && config.platform && wanted.every((p) => p === "assets");
+  if (!known) await bindRemote(ctx, config, flags);
   if (wanted.some((p) => p !== "server")) u.info(`Deploying to ${targetName(config)}`);
   let files: AssetsDeployment | undefined;
   const assetLines: string[] = [];
   if (wanted.includes("assets")) {
     const c = gather ? { ...ctx, out: { ...ctx.out, out: (l: string) => assetLines.push(l) } } : ctx;
-    files = await prepareAssetsDeploy(c, { platform: flags.platform, env: flags.env, org: flags.org, location: flags.location, yes: flags.yes, name: flags.name, undoNexusChanges: flags.undoNexusChanges, complete: flags.complete });
+    files = await prepareAssetsDeploy(c, { platform: flags.platform, env: flags.env, org: flags.org, location: flags.location, yes: flags.yes, name: flags.name, undoNexusChanges: flags.undoNexusChanges, dryRun: flags.dryRun, complete: flags.complete });
   }
   if (wanted.includes("functions")) {
     await part("functions", (c) => deployFunctions(config, [], c.env, c.out, { activate: true, sourceVersion: flags.sourceVersion, ...opts }));

@@ -33,7 +33,8 @@ export const ASSETS_HELP = `exwave assets: big files in versions
 Flags:
   --location fr|eu                 Where to keep the files, the first time (it cannot change later)
   --name <name>                    push: name the version, such as 1.4
-  --dry-run                        push: say what would be sent, send nothing
+  --dry-run                        push: say what would be sent, send nothing (deploy assets
+                                   --dry-run also says who would get what)
   --force                          pull: replace files you changed here (only if Exwave has your
                                    content). push: when a colleague changed the same file, yours
                                    counts, without a question
@@ -174,7 +175,11 @@ async function send(ctx: Context, store: AssetStore, s: Sending, flags: AssetsFl
   state.save();
   await placeTheirs(ctx, store, s);
   // A version that builds on others' changes: this disk does not have them yet.
-  const behind = !s.change.replace && version.number !== state.version && (s.change.merge !== undefined || (version.based_on ?? undefined) !== state.version);
+  let behind = !s.change.replace && version.number !== state.version && (s.change.merge !== undefined || (version.based_on ?? undefined) !== state.version);
+  if (behind && version.file_count === s.disk.size) {
+    const files = await store.versionFiles(version.number);
+    behind = files.some((f) => s.disk.get(f.path)?.sha256 !== f.sha256);
+  }
   if (!behind) state.version = version.number;
   state.save();
   u.ok(`Version ${called(version)} is in Exwave: ${count(version.file_count)}, ${sent.length > 0 ? `${count(sent.length)} sent (${formatBytes(total(sent))})` : "nothing new to send"}`);
@@ -749,14 +754,28 @@ function settingsOf(config: Config): Settings {
  */
 export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Promise<AssetsDeployment> {
   const u = ui(ctx.out);
-  await firstFolder(ctx, flags, true);
+  if (!flags.dryRun) await firstFolder(ctx, flags, true);
   const p = requireAssets(ctx, flags);
   const s = await readChanges(ctx, start(ctx, p), flags);
   s.state.save();
   const store = await openStore(ctx, p.config, flags);
-  await ensureStorage(ctx, store, flags);
+  if (!flags.dryRun) await ensureStorage(ctx, store, flags);
+  else if (!(await store.storage())) throw new CliError("This game does not use Asset Storage yet, so there is nothing live to compare with. To see what would be sent: exwave assets push --dry-run", EXIT.notFound);
   await followBranch(s, store);
   const settings = settingsOf(p.config);
+
+  if (flags.dryRun) {
+    const c = await settled(ctx, s, { force: flags.force, ask: false }, () => store.compare({ ...s.change, ...settings }));
+    if (ctx.out.json) printJson(ctx.out, { ...c, dry_run: true });
+    else if (!c.changed) u.ok(`These files are already live: ${count(c.files.total)}`);
+    else {
+      showComparison(ctx, c);
+      if (c.undoes?.length) u.warn("This undoes changes made in Nexus:");
+      for (const x of c.undoes ?? []) u.line(x.message);
+      u.info(`Would send ${count(c.to_send.files)} (${formatBytes(c.to_send.bytes)}). Nothing was changed.`);
+    }
+    return { run: async () => {} };
+  }
 
   let undo = false;
   /** Someone may have closed a file in Nexus in a hurry: --yes alone never undoes that. */

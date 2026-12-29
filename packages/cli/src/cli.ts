@@ -153,6 +153,7 @@ More, one command per API operation: exwave api logs --help`,
   --name <name>                Assets: name the version, such as 1.4
   --complete                   Assets, on a build machine: the folders here are complete, so
                                files that are not in them go
+  --dry-run                    Assets: say what would change and who would get what, change nothing
   --undo-nexus-changes         Assets: also undo what was changed in Nexus (--yes does not)
   --yes                        Do not ask before files go live or the server rollout
   --immediate                  Server: stop running sessions now (default: when each one ends)
@@ -367,6 +368,7 @@ export async function main(
           tag: v.tag,
           name: v.name,
           undoNexusChanges: v["undo-nexus-changes"],
+          dryRun: v["dry-run"],
           complete: v.complete,
           location: v.location,
           yes: v.yes,

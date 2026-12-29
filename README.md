@@ -249,7 +249,8 @@ and `functions …`) stay at the top level.
 | `exwave api postgres` | list, get, create, delete, url, connect, collections, migrations, `objects` (`fields`), `mongodb` (on, off) |
 | `exwave api functions` | get, update, overview |
 | `exwave api logs` | query, tail, usage, `labels`, `settings`, `push` |
-| `exwave api assets` | `files`, `uploads`, `storage`, `rules`, usage |
+| `exwave api assets` | `versions`, `history`, `deployments`, `game-files`, `storage`, usage; `files`, `uploads` and `rules` are deprecated |
+| `exwave api player-files` | cloud saves: `folders`, `uploads`, the files of a player, usage |
 | `exwave api game-servers` | `fleets` (`rollouts`), `instances`, `images`, `shards` |
 | `exwave api byos` | `servers`, `enrollments`, `ssh-enrollments`, runtime, update-window |
 | `exwave api exports` | list, create, get, cancel |

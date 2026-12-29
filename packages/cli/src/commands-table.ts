@@ -44,6 +44,8 @@ export const GROUPS: Record<string, string> = {
   "auth tokens": "Player access tokens",
   "functions deployments": "Function deployments",
   "functions secrets": "Function secrets",
+  "postgres objects": "JSON objects",
+  "postgres objects fields": "JSON object fields",
   "logs labels": "Log labels",
   "logs settings": "Logs settings",
   "logs push": "Push log lines",
@@ -116,13 +118,22 @@ export const COMMANDS: CommandEntry[] = [
   c("auth tokens trusted", "issueTrustedPlayerAccessToken"),
   c("auth tokens dev", "issueDevPlayerAccessToken"),
 
-  // exwave api postgres (`postgres connect` and `postgres mongodb on|off` are hand-written)
+  // exwave api postgres (`postgres connect` and `postgres mongodb on|off` are hand-written;
+  // JSON objects are exported and imported with `exwave db objects`)
   c("postgres list", "platforms.postgresql.list"),
   c("postgres get", "platforms.postgresql.get"),
   c("postgres create", "platforms.postgresql.create"),
   c("postgres delete", "platforms.postgresql.delete", { confirm: true }),
   c("postgres url", "platforms.postgresql.connection"),
   c("postgres collections", "platforms.postgresql.collections.list"),
+  c("postgres migrations", "platforms.postgresql.migrations.list"),
+  c("postgres objects list", "platforms.postgresql.objects.list"),
+  c("postgres objects create", "platforms.postgresql.objects.create"),
+  c("postgres objects delete", "platforms.postgresql.objects.delete", { confirm: true }),
+  c("postgres objects fields create", "platforms.postgresql.objects.fields.create"),
+  c("postgres objects fields update", "platforms.postgresql.objects.fields.update"),
+  c("postgres objects fields delete", "platforms.postgresql.objects.fields.delete", { confirm: true }),
+  c("postgres objects fields usage", "platforms.postgresql.objects.fields.usage"),
 
   // exwave api functions (new, serve, deploy, list, rollback, delete, logs, secrets and
   // `deployments <name>` are hand-written in cli.ts)
@@ -270,6 +281,12 @@ export const HAND_WRITTEN: Record<string, string> = {
   getMetaAuthProvider: "exwave api auth providers meta get",
   updateMetaAuthProvider: "exwave api auth providers meta set",
   "platforms.postgresql.update": "exwave api postgres mongodb on|off",
+  "platforms.postgresql.objects.export": "exwave db objects export",
+  "platforms.postgresql.objects.import": "exwave db objects import",
+  "functions.github_connection.get": "exwave functions ci status",
+  "functions.github_connection.set": "exwave functions ci setup",
+  "functions.github_connection.update": "exwave functions ci resume",
+  "functions.github_connection.delete": "exwave functions ci remove",
 };
 
 /**

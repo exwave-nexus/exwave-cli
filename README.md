@@ -49,6 +49,7 @@ exwave server init           # write a Dockerfile for the Linux server build
 exwave deploy                # deploy what exwave.toml declares
 exwave logs --level error    # follow the game's logs (--since 1h for past lines)
 exwave db open               # the database's tables in Nexus (url, connect: psql)
+exwave db migrations         # the changes made to its tables, newest first
 exwave mcp setup             # connect Claude Code, Cursor and other agents to Exwave
 ```
 
@@ -213,7 +214,7 @@ and `functions …`) stay at the top level.
 | --- | --- |
 | `exwave api platforms` | list, create, setup, services, deletion, delete |
 | `exwave api auth` | `settings`, `emails`, `branding` (`logo`), `players`, `groups` (`members`), `providers` (`eos`, `steam`, `meta`), `tokens` (`eos`, `steam`, `meta`) |
-| `exwave api postgres` | list, get, create, delete, url, connect, collections, `mongodb` (on, off) |
+| `exwave api postgres` | list, get, create, delete, url, connect, collections, migrations, `objects` (`fields`), `mongodb` (on, off) |
 | `exwave api functions` | get, update, overview |
 | `exwave api logs` | query, tail, usage, `labels`, `settings`, `push` |
 | `exwave api assets` | `files`, `uploads`, `storage`, `rules`, usage |
@@ -286,6 +287,24 @@ exist: the CLI says how many and exits with code 6.
 are in a terminal; otherwise, or with `--print`, it prints the URL (password included).
 `exwave api postgres list` shows a MONGODB column (`off`, `installing`, `ready`,
 `removing`), and `get`, `--json` and `url` carry the API's `mongodb` fields.
+
+### JSON objects
+
+JSON objects are tables that Exwave manages from the fields you define, in the `exwave`
+schema of the game's database. Carry them from a test game to the real one with a file:
+
+```sh
+exwave db objects                                          # the objects and their fields
+exwave db objects export objects.json --game hollow-reach-test
+exwave db objects import objects.json --game hollow-reach  # shows the changes, then asks
+```
+
+The file holds definitions only, never players' data. Import adds objects and fields and
+updates start values and limits; it never removes anything, and applies everything or
+nothing. When a field has another type in that game, or stored values are outside the
+file's limits, nothing is imported and the CLI exits with code 6. `--dry-run` only shows
+the changes; without a terminal, `--yes` is needed to import. With several databases, add
+the database ID after the file.
 
 ### Epic Online Services sign-in
 

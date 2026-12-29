@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { ApiClient } from "../client.js";
 import { type Config, loadConfig, PROJECT_FILE } from "../config.js";
 import type { Context } from "../context.js";
 import { CliError, EXIT, UsageError } from "../errors.js";
@@ -8,6 +9,7 @@ import { printJson } from "../output.js";
 import { ui } from "../ui/print.js";
 import { deployAssets } from "./assets.js";
 import { listLocalFunctions } from "./bundle.js";
+import { dbMigrations, dbObjects, dbObjectsExport, dbObjectsImport, type DatabaseTarget } from "./db-objects.js";
 import { suggestCi } from "./functions-ci.js";
 import { deploy as deployFunctions, type DeployOptions } from "./deploy.js";
 import { postgresConnect } from "./postgres.js";
@@ -149,7 +151,6 @@ async function pickDatabase(ctx: Context, flags: TaskFlags, id: string | undefin
   const config = loadConfig(ctx.cwd, ctx.env, { platform: flags.platform, envName: flags.env });
   await bindRemote(ctx, config, flags, undefined);
   if (id) return { db: { id }, config };
-  const { ApiClient } = await import("../client.js");
   const client = new ApiClient(ctx.apiUrl, config.apiKey!, ctx.fetch);
   const dbs = await client.all<Database>("platforms.postgresql.list", { path: { platform: config.platform! } }, "Listing databases");
   if (dbs.length === 0) throw new CliError("This game has no database yet. Create one in Nexus, or with: exwave api postgres create", EXIT.notFound);
@@ -167,21 +168,65 @@ export const DB_HELP = `exwave db: the game's PostgreSQL database
   db open [database_id]       Open its tables in Nexus
   db url [database_id]        Print its connection URL
   db connect [database_id]    Open psql here (mongosh with --mongodb)
+  db migrations [database_id] The changes made to its tables, newest first (--limit, default 50)
+  db objects [database_id]    Its JSON objects and their fields
+  db objects export [file] [database_id]
+                              Save the objects' definitions to a file (else printed), no player data
+  db objects import <file> [database_id]
+                              Add them to this game: shows the changes, then asks. Never removes
 
 Flags for url and connect:
   --role app|read_only|owner  The role to connect as (default app)
   --mongodb                   The MongoDB compatible URL instead
 
-The database is the game's only one unless you name it; with several, it asks.
-Import and export arrive in a later release. More: exwave api postgres --help`;
+Flags for objects import:
+  --dry-run                   Show the changes, import nothing
+  --yes                       Do not ask
 
-/** `exwave db open|url|connect [database_id]`. */
-export async function db(ctx: Context, argv: string[], flags: TaskFlags & { role?: string; mongodb?: boolean; help?: boolean }): Promise<number> {
+The database is the game's only one unless you name it; with several, it asks.
+Copying a whole database in or out arrives in a later release. More: exwave api postgres --help`;
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+interface DbFlags extends TaskFlags {
+  role?: string;
+  mongodb?: boolean;
+  help?: boolean;
+  yes?: boolean;
+  dryRun?: boolean;
+  limit?: number;
+}
+
+/** `exwave db objects [list | export [file] | import <file>] [database_id]`. */
+async function dbObjectsCommand(ctx: Context, argv: string[], flags: DbFlags): Promise<number> {
+  const [action, ...rest] = argv;
+  const known = action === "list" || action === "export" || action === "import";
+  if (!known && action !== undefined && !UUID.test(action)) throw new UsageError(`Unknown command "exwave db objects ${action}". See: exwave db --help`);
+  const args = known ? rest : argv;
+  // A database ID alone is the database, not a file to write.
+  const file = action === "import" || (action === "export" && !UUID.test(args[0] ?? "")) ? args.shift() : undefined;
+  if (action === "import" && !file) throw new UsageError("Missing the file. Usage: exwave db objects import <file> [database_id]");
+  if (args.length > 1) throw new UsageError("Too many arguments. See: exwave db --help");
+  const target = await databaseTarget(ctx, flags, args[0]);
+  if (action === "export") return dbObjectsExport(ctx, target, file);
+  if (action === "import") return dbObjectsImport(ctx, target, file!, flags);
+  return dbObjects(ctx, target);
+}
+
+async function databaseTarget(ctx: Context, flags: TaskFlags, id: string | undefined): Promise<DatabaseTarget> {
+  const { db: database, config } = await pickDatabase(ctx, flags, id);
+  if (!config.apiKey) throw new CliError("No API key. Run exwave login, or set EXWAVE_API_KEY.", EXIT.auth);
+  return { client: new ApiClient(ctx.apiUrl, config.apiKey, ctx.fetch), platform: config.platform!, databaseId: database.id, game: targetName(config) };
+}
+
+/** `exwave db open|url|connect|migrations [database_id]` and `exwave db objects …`. */
+export async function db(ctx: Context, argv: string[], flags: DbFlags): Promise<number> {
   const [command, id, ...more] = argv;
   if (!command || flags.help) {
     ctx.out.out(DB_HELP);
     return EXIT.ok;
   }
+  if (command === "objects") return dbObjectsCommand(ctx, argv.slice(1), flags);
   if (more.length > 0) throw new UsageError(`Too many arguments. See: exwave db --help`);
   const pass = (extra: string[]) => [
     ...extra,
@@ -213,6 +258,8 @@ export async function db(ctx: Context, argv: string[], flags: TaskFlags & { role
       const { db: database } = await pickDatabase(ctx, flags, id);
       return postgresConnect(ctx, pass([database.id, ...(command === "url" ? ["--print"] : [])]));
     }
+    case "migrations":
+      return dbMigrations(ctx, await databaseTarget(ctx, flags, id), flags.limit);
     case "import":
     case "export":
       throw new CliError(`exwave db ${command} is not available yet: it comes with exwave export in a later release.`, EXIT.usage);

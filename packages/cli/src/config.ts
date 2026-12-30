@@ -18,29 +18,34 @@ export interface ProjectFile {
   game?: string;
   engine?: string;
   functions?: { folder?: string };
-  assets?: { folder?: string; manifest?: string };
+  /** `folder`: paths start inside it. `folders`: paths start at the project's root. Tags go to the service as written. */
+  assets?: { folder?: string; folders?: string[]; manifest?: string; tags?: Record<string, unknown> };
+  /** Who may download the files of each tag. Goes to the service as written. */
+  access?: Record<string, unknown>;
   server?: { build?: string; dockerfile?: string; fleet?: string };
-  /** Per-env overrides: only the game and the server fleet may differ. */
-  envs?: Record<string, { game?: string; server?: { fleet?: string } }>;
+  /** Per-env overrides: only the game, the access rules and the server fleet may differ. */
+  envs?: Record<string, { game?: string; access?: Record<string, unknown>; server?: { fleet?: string } }>;
 }
 
 export const ENGINES = ["unity", "unreal", "godot", "other"] as const;
 
-/** The keys each table allows, for the unknown-key check. */
-const SHAPE: Record<string, Record<string, "string" | "table">> = {
-  "": { game: "string", engine: "string", functions: "table", assets: "table", server: "table", envs: "table" },
+/** The keys each table allows, for the unknown-key check. What is in an "open" table is checked by Exwave, not here. */
+const SHAPE: Record<string, Record<string, "string" | "strings" | "table" | "open">> = {
+  "": { game: "string", engine: "string", functions: "table", assets: "table", access: "open", server: "table", envs: "table" },
   functions: { folder: "string" },
-  assets: { folder: "string", manifest: "string" },
+  assets: { folder: "string", folders: "strings", manifest: "string", tags: "open" },
   server: { build: "string", dockerfile: "string", fleet: "string" },
-  env: { game: "string", server: "table" },
+  env: { game: "string", access: "open", server: "table" },
   "env.server": { fleet: "string" },
 };
 
+const isTable = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value);
+
 function check(value: unknown, shape: string, path: string, file: string): void {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isTable(value)) {
     throw new CliError(`${file}: ${path || "the file"} must be a table.`, EXIT.usage);
   }
-  for (const [key, v] of Object.entries(value)) {
+  for (const [key, v] of Object.entries(value as object)) {
     const where = path ? `${path}.${key}` : key;
     if (shape === "envs") {
       check(v, "env", where, file);
@@ -49,6 +54,8 @@ function check(value: unknown, shape: string, path: string, file: string): void 
     const kind = SHAPE[shape]?.[key];
     if (!kind) throw new CliError(`${file}: unknown key "${where}". Allowed here: ${Object.keys(SHAPE[shape] ?? {}).join(", ")}.`, EXIT.usage);
     if (kind === "string" && typeof v !== "string") throw new CliError(`${file}: "${where}" must be a string.`, EXIT.usage);
+    if (kind === "strings" && !(Array.isArray(v) && v.every((x) => typeof x === "string"))) throw new CliError(`${file}: "${where}" must be a list of strings.`, EXIT.usage);
+    if (kind === "open" && !isTable(v)) throw new CliError(`${file}: ${where} must be a table.`, EXIT.usage);
     if (kind === "table") check(v, key === "envs" ? "envs" : shape === "env" ? "env.server" : key, where, file);
   }
 }
@@ -66,6 +73,9 @@ export function parseProjectFile(text: string, file = PROJECT_FILE): ProjectFile
   const project = data as ProjectFile;
   if (project.engine && !(ENGINES as readonly string[]).includes(project.engine)) {
     throw new CliError(`${file}: engine must be one of ${ENGINES.join(", ")}, not "${project.engine}".`, EXIT.usage);
+  }
+  if (project.assets?.folder !== undefined && project.assets.folders !== undefined) {
+    throw new CliError(`${file}: [assets] has both folder and folders. Keep one of them.`, EXIT.usage);
   }
   return project;
 }

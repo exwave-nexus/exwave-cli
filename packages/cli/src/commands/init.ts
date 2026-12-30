@@ -222,7 +222,7 @@ export async function init(ctx: Context, flags: InitFlags, afterInit?: AfterInit
     ctx.out.err("Next:");
     u.line(`${u.c.code("exwave status")}                 what the game uses`);
     u.line(`${u.c.code("exwave functions new <name>")}   add server-side code`);
-    u.line(`${u.c.code("exwave assets push")}            upload game files players download`);
+    u.line(`${u.c.code("exwave deploy assets")}          upload files that players download`);
     u.line(`${u.c.code("exwave server init")}            write a Dockerfile for your game server`);
     u.line(`${u.c.code("exwave deploy")}                 deploy what ${PROJECT_FILE} declares`);
   }

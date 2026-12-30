@@ -9,7 +9,7 @@ calling player already verified).
 | Path | Published as | What it is |
 | --- | --- | --- |
 | `packages/functions` | `@exwave-nexus/functions` | `defineFunction`, `ctx` (`player`, `log`, `env`, ids), `json`, `HttpError`, and `database()` from `@exwave-nexus/functions/db` |
-| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | Task commands (`exwave init / status / deploy / logs / db`, `exwave assets push / publish / pull / ls`, `exwave server init / build / deploy`), `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs / ci`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`) |
+| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | Task commands (`exwave init / status / deploy / logs / db`, `exwave assets add / tag / push / pull / merge / ls`, `exwave server init / build / deploy`), `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs / ci`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`) |
 | `templates/starter` | bundled in the CLI | What `exwave functions new` creates in an empty folder |
 
 ## Install
@@ -44,7 +44,7 @@ exwave login                 # once per machine
 cd my-game && exwave init    # pick or create the game, writes exwave.toml
 exwave status                # what the game uses, and the state of each part
 exwave functions new reward  # server-side code in functions/reward/index.ts
-exwave assets push           # upload the game files players download
+exwave assets push           # send the game's big files to Exwave, as a version
 exwave server init           # write a Dockerfile for the Linux server build
 exwave deploy                # deploy what exwave.toml declares
 exwave logs --level error    # follow the game's logs (--since 1h for past lines)
@@ -68,8 +68,15 @@ engine = "unity"             # unity, unreal, godot or other
 folder = "Backend/Functions" # default: functions
 
 [assets]
-folder = "Assets/Remote"     # the files players download
-manifest = "exwave-assets.lock" # optional: this is the default
+folders = ["Art", "Levels"]  # big files, kept in Exwave
+
+[assets.tags]                # what files are: folders, files or patterns
+base-game = ["Levels/Main"]
+season-2 = ["Levels/Season2"]
+
+[access]                     # which tags players can download, once live
+base-game = "players"        # every player
+season-2 = ["servers", "season-pass"] # game servers, and players in this group
 
 [server]
 build = "Builds/Server"      # where your engine puts the Linux server build
@@ -90,30 +97,61 @@ stand-ins where Unicode is not safe, such as the old Windows console or `TERM=li
 `EXWAVE_ASCII=1` forces ASCII. Colour follows `NO_COLOR` and `FORCE_COLOR`.
 
 `exwave deploy` runs the parts the file declares: functions, then assets, then the server.
-Functions and assets go live at once. The server rollout asks first, before anything is
-deployed (`--yes` skips the question). `exwave deploy assets` runs one part, and `--tag v1.4`
-names the assets version and the image.
+The assets and the server rollout ask first, before anything is deployed. `--yes` skips the
+questions, and CI needs it. It never undoes what somebody else changed since your last deploy:
+for that, pass `--undo-changes` too. `exwave deploy assets` runs one part, and `--tag v1.4` names the
+server image.
 
 ## Game files
 
+The first time, one command does everything. It asks for the folder, a tag that says what the
+files are, and who can download them, then writes the answers to `exwave.toml`:
+
 ```sh
-exwave assets push               # upload new and changed files, write exwave-assets.lock
-exwave assets publish v1.4       # make them live for players, under this name
-exwave assets publish v1.3       # roll back: an old name goes live again, as it was
-exwave assets pull               # on another machine: download the manifest's files
-exwave assets ls                 # what changed here (--versions: published versions)
+exwave deploy assets
 ```
 
-Commit `exwave-assets.lock`: it lists every file with its size and SHA-256, so any commit
-names the exact files it needs, and Git holds none of them. A file's content is stored once,
-so a push sends only what changed. Hidden files and Unity's `.meta` files are left out.
+The other commands:
 
-A game reads `_exwave/assets/live.json` from Asset Storage, which lists the live version's
-files, then downloads `_exwave/assets/objects/<sha256>` for each one it does not have.
-`publish` creates the access rules that let every player read both. Pushed files are readable
-too, before you publish them, by a player who asks for the file list: do not push secrets. A
-file can be 5 GiB at most. Nothing deletes files no version uses any more
-(`exwave api assets files delete`).
+```sh
+exwave assets add Art Levels               # keep these folders in Exwave
+exwave assets tag base-game Levels/Main    # say what files are, in exwave.toml
+exwave assets push                         # send new and changed files: a new version
+exwave assets push -m "New boss level"     # the same, and say what changed
+exwave deploy assets --name 1.4            # say who gets which files, ask, then go live
+exwave assets pull                         # on another machine: get the files (or: pull 1.4)
+exwave assets ls                           # what changed here (--versions: every version)
+```
+
+A push makes nothing live. Players only get a file that is live and has a tag, and `[access]`
+must open every tag the file has. All other files stay with your team.
+
+A push sends what changed on this computer as a new version. Without Git, it must be on top of the
+newest one: `exwave assets pull` first when a colleague pushed. When both changed the same file, the
+push names the file, the version and the author, and asks which one to keep. Without a terminal it
+stops, and `--force` keeps yours. Hidden files are left out. `pull` never replaces a file whose
+content Exwave does not have.
+
+A build machine makes its folders from scratch. There, pass `--complete` to `exwave assets push`
+or `exwave deploy assets`: files that are not in these folders go. An empty folder is an error.
+
+In a Git repository, the number in `exwave-assets.lock` decides. `push` writes it, and you commit it
+with your code. `exwave assets pull` gets exactly that version, also after a `git switch`, `git pull`
+or `git revert`. When Git reports a conflict in the file, `exwave assets merge` joins both versions.
+`exwave assets merge 46` brings another version into the project, such as one made in Nexus.
+Exwave does all of the joining; the CLI only reports the numbers and asks when both sides changed
+the same file. `exwave assets add` offers to put the folder in `.gitignore`, Unity's `.meta` files too.
+
+`exwave deploy assets` pushes what changed here, then puts the version in `exwave-assets.lock` on top
+of what is live. With `CI` set it pushes nothing: it sends only the folders that the build made, so
+the machine does not need the others. What somebody made live by hand stays. When the project
+changes the same file, the deploy asks, and without a terminal it stops and says how to choose.
+
+On a game server, `exwave assets pull` gets the live files with a key made for game servers. It
+needs no `exwave.toml`: set `EXWAVE_API_KEY` and `EXWAVE_GAME`, and run it in the folder where
+the files go.
+
+`folder = "Levels"` still works, for one folder: the listed paths then start inside it.
 
 ## Game servers
 
@@ -217,7 +255,8 @@ and `functions …`) stay at the top level.
 | `exwave api postgres` | list, get, create, delete, url, connect, collections, migrations, `objects` (`fields`), `mongodb` (on, off) |
 | `exwave api functions` | get, update, overview |
 | `exwave api logs` | query, tail, usage, `labels`, `settings`, `push` |
-| `exwave api assets` | `files`, `uploads`, `storage`, `rules`, usage |
+| `exwave api assets` | `versions`, `history`, `deployments`, `game-files`, `storage`, usage; `files`, `uploads` and `rules` are deprecated |
+| `exwave api player-files` | cloud saves: `folders`, `uploads`, the files of a player, usage |
 | `exwave api game-servers` | `fleets` (`rollouts`), `instances`, `images`, `shards` |
 | `exwave api byos` | `servers`, `enrollments`, `ssh-enrollments`, runtime, update-window |
 | `exwave api exports` | list, create, get, cancel |

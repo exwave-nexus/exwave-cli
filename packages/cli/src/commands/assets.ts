@@ -445,18 +445,20 @@ async function pull(ctx: Context, ref: string | undefined, flags: AssetsFlags): 
   const p = requireAssets(ctx, flags);
   const w = start(ctx, p);
   const store = await openStore(ctx, p.config, flags);
-  const asked = ref ?? lockedVersion(w)?.toString() ?? "latest";
+  const locked = ref === undefined || (ref === "latest" && inGit(w)) ? lockedVersion(w) : undefined;
+  if (ref && locked !== undefined) {
+    throw new UsageError(`In a Git repository, ${p.lockName} says which version the project uses: ${locked}. Get it with exwave assets pull. To bring in another one, find its number with exwave assets ls --versions, then run exwave assets merge <number>.`);
+  }
+  const asked = ref ?? locked?.toString() ?? "latest";
   let version: Version;
   try {
     version = await store.version(asked);
   } catch (e) {
     if (e instanceof CliError && e.exitCode === EXIT.forbidden) return pullGameFiles(ctx, p.config, p, store, asked === "latest" ? undefined : asked, flags);
-    if (asked === "latest" && e instanceof CliError && e.apiError?.code === "version_not_found") throw new CliError("Nothing was pushed for this game yet. Send your files with: exwave assets push", EXIT.notFound);
+    if (asked === "latest" && e instanceof CliError && e.apiError?.code === "version_not_found") throw new CliError(inGit(w) ? `${p.lockName} is not in this repository yet, so there is no version to get. Send your files with: exwave assets push` : "Nothing was pushed for this game yet. Send your files with: exwave assets push", EXIT.notFound);
     throw e;
   }
   const { number } = version;
-  const locked = ref === "latest" && inGit(w) ? lockedVersion(w) : undefined;
-  if (locked !== undefined && locked !== number) throw new CliError(`This project uses version ${locked}, and the newest is ${number}. To bring it into your project: exwave assets merge ${number}`, EXIT.usage);
   await checkGitignore(ctx, w, flags);
   await getVersion(ctx, w, store, number, flags);
 }

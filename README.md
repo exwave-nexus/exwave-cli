@@ -9,7 +9,7 @@ calling player already verified).
 | Path | Published as | What it is |
 | --- | --- | --- |
 | `packages/functions` | `@exwave-nexus/functions` | `defineFunction`, `ctx` (`player`, `log`, `env`, ids), `json`, `HttpError`, and `database()` from `@exwave-nexus/functions/db` |
-| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | Task commands (`exwave init / status / deploy / logs / db`, `exwave assets add / tag / push / pull / ls`, `exwave server init / build / deploy`), `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs / ci`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`) |
+| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | Task commands (`exwave init / status / deploy / logs / db`, `exwave assets add / tag / push / pull / merge / ls`, `exwave server init / build / deploy`), `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs / ci`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`) |
 | `templates/starter` | bundled in the CLI | What `exwave functions new` creates in an empty folder |
 
 ## Install
@@ -126,28 +126,26 @@ exwave assets ls                           # what changed here (--versions: ever
 A push makes nothing live. Players only get a file that is live and has a tag, and `[access]`
 must open every tag the file has. All other files stay with your team.
 
-A push sends what changed on this computer, on top of the newest version, so nobody has to pull
-first. When a colleague changed the same file, it names the file, the version and the author, and
-asks which one to keep. Without a terminal it stops, and `--force` keeps yours. Hidden files are
-left out. `pull` never replaces a file whose content Exwave does not have.
+A push sends what changed on this computer as a new version. Without Git, it must be on top of the
+newest one: `exwave assets pull` first when a colleague pushed. When both changed the same file, the
+push names the file, the version and the author, and asks which one to keep. Without a terminal it
+stops, and `--force` keeps yours. Hidden files are left out. `pull` never replaces a file whose
+content Exwave does not have.
 
 A build machine makes its folders from scratch. There, pass `--complete` to `exwave assets push`
 or `exwave deploy assets`: files that are not in these folders go. An empty folder is an error.
 
-With `CI` set, `exwave deploy assets` changes only what the commit (the version in
-`exwave-assets.lock`) or the build changed. Everything else stays as it is live, so the machine
-does not need the folders. When a commit changes a file that somebody made live by hand, the
-deploy stops and says how to choose.
+In a Git repository, the number in `exwave-assets.lock` decides. `push` writes it, and you commit it
+with your code. `exwave assets pull` gets exactly that version, also after a `git switch`, `git pull`
+or `git revert`. When Git reports a conflict in the file, `exwave assets merge` joins both versions.
+`exwave assets merge 46` brings another version into the project, such as one made in Nexus.
+Exwave does all of the joining; the CLI only reports the numbers and asks when both sides changed
+the same file. `exwave assets add` offers to put the folder in `.gitignore`, Unity's `.meta` files too.
 
-Nothing here needs Git. In a Git repository, `push` and `pull` also write a small file,
-`exwave-assets.lock`, with the version's number. Commit it with your code: `exwave assets pull`
-then gets the version that goes with the current commit, and `exwave assets pull latest` the
-newest one. What you push on another branch stays there until you merge it in Git; the next push
-on the main branch then brings it to everyone. After a Git revert, commit, then push from the
-main branch: it takes the reverted files back for everyone, except those that somebody changed
-since. When Git reports a conflict in this file, run `exwave assets push` instead of choosing a
-number. `exwave assets add` offers to put
-the folder in `.gitignore`, Unity's `.meta` files too.
+`exwave deploy assets` pushes what changed here, then puts the version in `exwave-assets.lock` on top
+of what is live. With `CI` set it pushes nothing: it sends only the folders that the build made, so
+the machine does not need the others. What somebody made live by hand stays. When the project
+changes the same file, the deploy asks, and without a terminal it stops and says how to choose.
 
 On a game server, `exwave assets pull` gets the live files with a key made for game servers. It
 needs no `exwave.toml`: set `EXWAVE_API_KEY` and `EXWAVE_GAME`, and run it in the folder where

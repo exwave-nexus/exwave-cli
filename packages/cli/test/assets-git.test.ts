@@ -70,7 +70,7 @@ describe("assets in a Git repository", () => {
     await assets(bob, ["pull"], {});
     expect([read(bob, "Art/a"), read(bob, "Art/a.meta")]).toEqual(["1", "guid"]);
     expect(git(bob.cwd, "status", "--short")).toBe("");
-    await expect(assets(bob, ["pull", "latest"], {})).rejects.toThrow(/uses version 1, and the newest is 2.*exwave assets merge 2/);
+    await expect(assets(bob, ["pull", "latest"], {})).rejects.toThrow(/exwave-assets.lock says which version the project uses: 1.*exwave assets merge <number>/);
     await assets(bob, ["pull", "2"], {});
     expect([read(bob, "Art/a"), readLock(join(bob.cwd, LOCK), P1)]).toEqual(["2", [2]]);
     // An earlier commit brings its own version back.

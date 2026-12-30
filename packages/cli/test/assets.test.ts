@@ -6,7 +6,8 @@ import { checkFiles } from "../src/assets/files.js";
 import { assetsProject } from "../src/assets/project.js";
 import { LocalState } from "../src/assets/state.js";
 import { setTomlKey } from "../src/assets/toml.js";
-import { assets, formatBytes, prepareAssetsDeploy } from "../src/commands/assets.js";
+import { assets, ASSETS_HELP, formatBytes, prepareAssetsDeploy } from "../src/commands/assets.js";
+import { HAND_SUBCOMMANDS } from "../src/commands-table.js";
 import { loadConfig } from "../src/config.js";
 import type { Context } from "../src/context.js";
 import { FakeAssets, file, sha } from "./assets-fake.js";
@@ -373,6 +374,12 @@ describe("exwave assets without Git", () => {
     expect([read(server, "Art/a"), existsSync(join(server.cwd, "Levels/two")), read(server, "server.cfg")]).toEqual(["a2", false, "not ours"]);
     await assets(server, ["pull", "1"], {});
     expect([read(server, "Art/a"), read(server, "Levels/two")]).toEqual(["a", "2"]);
+  });
+
+  it("the command line knows every command that the help names", () => {
+    const named = [...ASSETS_HELP.matchAll(/^ {2}assets ([a-z]+)/gm)].map((m) => m[1]!);
+    expect(named).toContain("merge");
+    expect(HAND_SUBCOMMANDS.assets).toEqual(expect.arrayContaining(named));
   });
 
   it("publish says what replaced it", async () => {

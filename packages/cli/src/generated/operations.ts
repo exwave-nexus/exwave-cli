@@ -981,10 +981,13 @@ export const OPERATIONS: Operation[] = [
       "type": "array",
       "description": "Instead of `version`: files as for a new version, before anything is sent. An empty list compares the newest version as it is."
      },
-     "lock_history": {
-      "type": "any"
+     "git": {
+      "type": "boolean"
      },
      "merge": {
+      "type": "any"
+     },
+     "merge_base": {
       "type": "any"
      },
      "removed": {
@@ -1700,16 +1703,20 @@ export const OPERATIONS: Operation[] = [
      },
      "commit_version": {
       "type": "integer",
-      "description": "With `\"based_on\": \"live\"`: the version that the commit names. What the commit changed since the last deploy comes in, and everything else stays as it is live. …"
+      "description": "With `\"based_on\": \"live\"`: the version that the commit names. What the project changed since its last deploy comes in, and everything else stays as it is live.…"
      },
      "files": {
       "type": "array",
       "description": "New and changed files. Their contents must be stored."
      },
-     "lock_history": {
-      "type": "any"
+     "git": {
+      "type": "boolean",
+      "description": "The project is in a Git repository, whose `exwave-assets.lock` says which version it has. So the new version can build on any other one, and is the project's a…"
      },
      "merge": {
+      "type": "any"
+     },
+     "merge_base": {
       "type": "any"
      },
      "message": {

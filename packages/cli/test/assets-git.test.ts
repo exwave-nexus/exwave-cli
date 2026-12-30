@@ -62,7 +62,7 @@ describe("assets in a Git repository", () => {
     expect(git(ann.cwd, "status", "--short")).toBe("");
   });
 
-  it("pull gets the version of this commit, and pull latest the newest", async () => {
+  it("pull gets the version in the lock file, and another one by its number", async () => {
     const ann = await shared();
     write(ann, "Art/a", "2");
     await assets(ann, ["push"], {});
@@ -70,7 +70,8 @@ describe("assets in a Git repository", () => {
     await assets(bob, ["pull"], {});
     expect([read(bob, "Art/a"), read(bob, "Art/a.meta")]).toEqual(["1", "guid"]);
     expect(git(bob.cwd, "status", "--short")).toBe("");
-    await assets(bob, ["pull", "latest"], {});
+    await expect(assets(bob, ["pull", "latest"], {})).rejects.toThrow(/uses version 1, and the newest is 2.*exwave assets merge 2/);
+    await assets(bob, ["pull", "2"], {});
     expect([read(bob, "Art/a"), readLock(join(bob.cwd, LOCK), P1)]).toEqual(["2", [2]]);
     // An earlier commit brings its own version back.
     git(bob.cwd, "checkout", "-q", "--", LOCK);
@@ -199,13 +200,133 @@ describe("assets in a Git repository", () => {
 
     // Somebody made another content live by hand, and the next commit changes the same file.
     s.put("hotfix");
-    s.versions.push({ number: s.versions.length + 1, files: [file("Art/a", "hotfix"), file("Art/a.meta", "guid")], based_on: 2, on_branch: true, author: "Bob" });
+    s.versions.push({ number: s.versions.length + 1, files: [file("Art/a", "hotfix"), file("Art/a.meta", "guid")], based_on: 2, author: "Bob" });
     s.goLive({ version: s.versions.length });
     write(ann, "Art/a", "3");
     await assets(ann, ["push"], {});
     git(ann.cwd, "commit", "-qam", "Third");
     git(ann.cwd, "push", "-q");
-    await expect(run(build())).rejects.toThrow(/Nothing was deployed: this commit changes a file that somebody else made live. .* changed Art\/a.*exwave assets pull [0-9]+, then exwave assets push.*commit exwave-assets.lock/);
+    const live = s.versions.length - 1;
+    await expect(run(build())).rejects.toThrow(new RegExp(`Nothing was deployed: a file was made live outside your project.* changed Art/a.*exwave assets merge ${live} on your computer.*--force`));
+    // A person can choose, and --force is the project's side.
+    const prompt = scriptedPrompt([1], [true]);
+    ann.prompt = prompt;
+    await (await prepareAssetsDeploy(ann, {})).run();
+    expect(prompt.asked[0]).toMatch(/Art\/a changed in the live version and in your project.* your project \| the live version/);
+    expect(s.text("Art/a", s.live!.version!)).toBe("hotfix");
+    s.keptLive = { files: 1, examples: ["Art/a"], message: "1 file stays as somebody made it live" };
+    write(ann, "Art/a", "4");
+    await run(ann, { force: true });
+    expect(s.text("Art/a", s.live!.version!)).toBe("4");
+    expect(said(ann)).toMatch(/1 file stays as somebody made it live/);
+  });
+
+  it("a person's deploy sends what changed first, then puts the lock file's version on what is live", async () => {
+    const ann = await shared();
+    write(ann, "Art/a", "2");
+    await (await prepareAssetsDeploy(ann, { dryRun: true })).run();
+    expect(s.posts("/deployments/preview").at(-1)!.body).toEqual({ files: [file("Art/a", "2")], removed: [], based_on: "live", commit_version: 1 });
+    expect(s.versions).toHaveLength(1);
+    await (await prepareAssetsDeploy(ann, { yes: true })).run();
+    expect(readLock(join(ann.cwd, LOCK), P1)).toEqual([2]);
+    expect(s.posts("/deployments").at(-1)!.body).toMatchObject({ version: 2, commit_version: 2 });
+    // Nothing changed here: nothing is pushed.
+    const pushes = () => s.posts("/versions").filter((c) => (c.body as { git?: boolean }).git).length;
+    const before = pushes();
+    await (await prepareAssetsDeploy(ann, { yes: true })).run();
+    expect(pushes()).toBe(before);
+  });
+
+  describe("exwave assets merge", () => {
+    const save = (ctx: Context, message: string) => git(ctx.cwd, "commit", "-qam", message);
+    const push = async (ctx: Context, files: Record<string, string>, message: string) => {
+      for (const [path, text] of Object.entries(files)) write(ctx, path, text);
+      await assets(ctx, ["push"], {});
+      save(ctx, message);
+    };
+    const names = () => s.versions.at(-1)!.files.map((f) => f.path).filter((f) => !f.endsWith(".meta"));
+    const sent = () => s.posts("/versions").at(-1)!.body;
+    /** Version 2 on main and version 3 on the branch boss, both from version 1. */
+    async function twoSides(main: Record<string, string>, boss: Record<string, string>) {
+      const ann = await shared();
+      await push(ann, main, "Main");
+      git(ann.cwd, "checkout", "-q", "-b", "boss", "HEAD~1");
+      await assets(ann, ["pull"], {});
+      await push(ann, boss, "Boss");
+      return ann;
+    }
+
+    it.each([
+      ["merge", ["merge", "main"], 3, 2],
+      // During a rebase and a cherry-pick, "ours" is the commit that the work goes on top of.
+      ["rebase", ["rebase", "main"], 2, 3],
+      ["cherry-pick", ["cherry-pick", "main"], 3, 2],
+    ])("joins both sides of a conflict in a %s", async (_, command, ours, theirs) => {
+      const ann = await twoSides({ "Art/main": "m" }, { "Art/boss": "b" });
+      write(ann, "Art/unsent", "u");
+      expect(() => git(ann.cwd, ...command)).toThrow();
+      for (const stopped of [assets(ann, ["pull"], {}), assets(ann, ["push"], {}), prepareAssetsDeploy(ann, { yes: true })]) {
+        await expect(stopped).rejects.toThrow(/Git has a conflict in exwave-assets.lock: .*exwave assets merge/);
+      }
+      await assets(ann, ["merge"], {});
+      expect(sent()).toMatchObject({ git: true, based_on: ours, merge: theirs, merge_base: 1, files: [], removed: [] });
+      expect(names()).toEqual(["Art/a", "Art/boss", "Art/main"]);
+      expect([read(ann, "Art/main"), read(ann, "Art/boss"), read(ann, "Art/unsent")]).toEqual(["m", "b", "u"]);
+      expect(readLock(join(ann.cwd, LOCK), P1)).toEqual([4]);
+      expect(said(ann)).toMatch(/Run git add exwave-assets.lock/);
+      // The files made here go with the next push.
+      git(ann.cwd, "add", LOCK);
+      await assets(ann, ["push"], {});
+      expect(names()).toContain("Art/unsent");
+    });
+
+    it("a revert with a conflict takes only its own files back", async () => {
+      const ann = await shared();
+      await push(ann, { "Art/bad": "x" }, "Bad");
+      await push(ann, { "Art/good": "g" }, "Good");
+      expect(() => git(ann.cwd, "revert", "--no-edit", "HEAD~1")).toThrow();
+      await assets(ann, ["merge"], {});
+      expect(sent()).toMatchObject({ based_on: 3, merge: 1, merge_base: 2 });
+      expect(names()).toEqual(["Art/a", "Art/good"]);
+      expect(read(ann, "Art/bad")).toBeUndefined();
+    });
+
+    it("a revert or a switch without a conflict needs only a pull", async () => {
+      const ann = await twoSides({ "Art/main": "m" }, { "Art/boss": "b" });
+      git(ann.cwd, "switch", "-q", "main");
+      await assets(ann, ["pull"], {});
+      expect([read(ann, "Art/main"), read(ann, "Art/boss")]).toEqual(["m", undefined]);
+      git(ann.cwd, "revert", "--no-edit", "HEAD");
+      await assets(ann, ["pull"], {});
+      expect(read(ann, "Art/main")).toBeUndefined();
+      write(ann, "Art/next", "n");
+      await assets(ann, ["push"], {});
+      expect([sent(), names()]).toMatchObject([{ git: true, based_on: 1 }, ["Art/a", "Art/next"]]);
+    });
+
+    it("asks which version of a file to take, and stops without someone to ask", async () => {
+      const ann = await twoSides({ "Art/a": "main's" }, { "Art/a": "boss's" });
+      expect(() => git(ann.cwd, "merge", "main")).toThrow();
+      await expect(assets(ann, ["merge"], {})).rejects.toThrow(/Nothing was changed: version 3 and version 2 changed the same files.*--force to keep version 3's/);
+      expect(read(ann, LOCK)).toMatch(/<<<<<<</);
+      const prompt = scriptedPrompt([1]);
+      await assets({ ...ann, prompt }, ["merge"], {});
+      expect(prompt.asked[0]).toMatch(/Art\/a changed in version 3 and in version 2.* version 3 \| version 2/);
+      expect([s.text("Art/a"), read(ann, "Art/a")]).toEqual(["main's", "main's"]);
+    });
+
+    it("brings another version into the project by its number", async () => {
+      const ann = await shared();
+      s.put("hot");
+      s.versions.push({ number: 2, files: [...s.versions[0]!.files, file("Art/hotfix", "hot")], based_on: 1 });
+      await expect(assets(ann, ["merge"], {})).rejects.toThrow(/no conflict.*exwave assets merge 42/);
+      await push(ann, { "Art/mine": "m" }, "Mine");
+      await assets(ann, ["merge", "2"], {});
+      expect(sent()).toMatchObject({ git: true, based_on: 3, merge: 2 });
+      expect(sent()).not.toHaveProperty("merge_base");
+      expect([names(), read(ann, "Art/hotfix")]).toEqual([["Art/a", "Art/hotfix", "Art/mine"], "hot"]);
+      expect(said(ann)).toMatch(/Commit exwave-assets.lock/);
+    });
   });
 
   it("deploy says which branch and commit the version comes from", async () => {

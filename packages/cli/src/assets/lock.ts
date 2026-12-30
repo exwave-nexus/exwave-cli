@@ -30,7 +30,7 @@ function parseLock(content: string, game: string, file: string): number[] {
   return versions;
 }
 
-/** Git's conflict in the lock file: the version both sides started from (0 for none, undefined when Git doesn't know any more), and each side's. */
+/** Git's conflict in the lock file: the version both sides started from, if any, and each side's. */
 export interface LockConflict {
   base?: number;
   ours: number;
@@ -43,7 +43,7 @@ export function lockState(file: string, game: string, repo: Repo | undefined): {
   if (version === undefined || other === undefined) return { version };
   const [base, ours, theirs] = repo?.stages(file).map((text) => numberIn(text, game, file)) ?? [];
   if (ours === undefined || theirs === undefined) return { conflict: { ours: version, theirs: other } };
-  return { conflict: { base: base ?? 0, ours, theirs } };
+  return { conflict: { base, ours, theirs } };
 }
 
 /** One version, or undefined for a text that names none or that nobody could use. */

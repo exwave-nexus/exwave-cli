@@ -4,7 +4,7 @@ import { type DiskFile, markSynced, scan, syncPlan } from "../assets/list.js";
 import type { AssetFile } from "../assets/files.js";
 import { DEFAULT_LOCK, lockState, writeLock } from "../assets/lock.js";
 import { assertFolder, assertNoLinks, type AssetsProject, assetsProject, cleanFolder, editProjectFile, loadAssets, requireAssets } from "../assets/project.js";
-import { assertFlags, buildChanges, changesHere, completeFolders, hasNoFolders, markSent, type Outgoing, settled } from "../assets/push.js";
+import { assertFlags, buildChanges, changesHere, completeFolders, hasNoFolders, HERE, markSent, type Outgoing, settled, versions } from "../assets/push.js";
 import { originOf, Repo, settingsCommit, writeGitignore } from "../assets/repo.js";
 import { LocalState } from "../assets/state.js";
 import { AssetStore, type Change, type Comparison, names, type Origin, type Progress, type Settings, type Source, type Storage, type Version } from "../assets/store.js";
@@ -22,11 +22,13 @@ export const ASSETS_HELP = `exwave assets: big files in versions
 
   assets add <folder>              Keep a folder in Exwave
   assets tag <tag> <path>…         Say what files are: a folder, a file or a pattern
-  assets push                      Send what changed here: a new version, on top of the newest.
-                                   Asks when a colleague changed the same file
-  assets pull [version]            Get the newest version, or one by its number (42) or name (1.4).
-                                   In a Git repository, get the one in ${DEFAULT_LOCK}, which
-                                   goes with the current commit: pull latest gets the newest
+  assets push                      Send what changed here: a new version, whose number goes in
+                                   ${DEFAULT_LOCK}. In a Git repository, commit that file
+  assets pull [version]            Get the version in ${DEFAULT_LOCK}, which goes with the
+                                   current commit, or one by its number (42) or name (1.4).
+                                   Without Git: the newest
+  assets merge [version]           Git has a conflict in ${DEFAULT_LOCK}: join both versions.
+                                   With a number: bring that version into the project
   assets ls [version]              The files and what changed here, or a version's files
   assets ls --versions             The versions, and which one is live
 
@@ -38,7 +40,7 @@ Flags:
                                    --dry-run also says who would get what)
   --force                          pull: replace files you changed here (only if Exwave has your
                                    content). push: when a colleague changed the same file, yours
-                                   counts, without a question
+                                   counts, without a question. merge: this side's counts
   --complete                       push, on a build machine: these folders are complete, so files
                                    that are not in them go
   --yes                            Do not ask
@@ -138,7 +140,7 @@ function start(ctx: Context, p: AssetsProject): Work {
 
 const CHOOSE = "exwave assets push asks which one to keep.";
 
-/** What a push or a deployment sends from this disk. */
+/** What a push sends from this disk. */
 interface Sending extends Work, Outgoing {
   disk: Map<string, DiskFile>;
 }
@@ -154,31 +156,15 @@ async function readFolders(ctx: Context, w: Work, flags: AssetsFlags): Promise<M
 
 const noFiles = (p: AssetsProject) => new CliError(`There are no files to push in ${p.folders.map((f) => f || p.single).join(", ")}.`, EXIT.usage);
 
+/** The version this work builds on: the lock file's, or without one, the last this computer got or sent. */
+const baseOf = (w: Work) => lockedVersion(w) ?? (w.state.version || undefined);
+
 async function readChanges(ctx: Context, w: Work, flags: AssetsFlags): Promise<Sending> {
-  lockedVersion(w);
+  const base = baseOf(w);
   const disk = await readFolders(ctx, w, flags);
   if (disk.size === 0 && w.state.syncedPaths().length === 0) throw noFiles(w.p);
   const change = flags.complete ? completeFolders(w.p, disk) : changesHere(w.p, disk, w.state);
-  return { ...w, disk, change, theirs: new Map() };
-}
-
-/** A deploy from a commit changes only what the commit or its build changed. Everything else stays as it is live. */
-const fromCommit = (s: Sending) => s.change.based_on === "live";
-
-/** How a person settles what a build machine can't: a push that joins both sides, and asks. */
-async function howToSettle(s: Sending, store: AssetStore): Promise<string> {
-  const { commit_version } = s.change;
-  const branch = commit_version !== undefined && (await find(store, commit_version))?.on_branch;
-  // A branch that was merged in Git is still to be joined. Otherwise what is live is apart from the team's versions.
-  const live = branch ? undefined : (await find(store, "live"))?.number;
-  return `On your computer, run exwave assets pull${live === undefined ? "" : ` ${live}`}, then exwave assets push, which asks which one to keep. Then commit ${s.p.lockName}.`;
-}
-
-async function readBuild(ctx: Context, w: Work, flags: AssetsFlags): Promise<Sending> {
-  const disk = await readFolders(ctx, w, flags);
-  const commit = lockedVersion(w);
-  const change: Change = { ...buildChanges(w.p, disk, w.state, flags.complete === true), based_on: "live", ...(commit === undefined ? {} : { commit_version: commit }) };
-  return { ...w, disk, change, theirs: new Map() };
+  return { ...w, disk, change: { ...(inGit(w) ? { git: true } : {}), ...(base === undefined ? {} : { based_on: base }), ...change }, theirs: new Map() };
 }
 
 /** Lists what is about to be sent, compared with what this computer had. */
@@ -189,39 +175,38 @@ function showChanges(ctx: Context, s: Sending): void {
   show(ctx, s.change.removed.map((f) => f.path), "-");
 }
 
+/** Makes a version. Exwave may miss some contents: these are sent from this disk first. */
+async function make(ctx: Context, store: AssetStore, w: Work, change: Change, flags: AssetsFlags, disk?: Map<string, DiskFile>): Promise<{ version: Version; sent: AssetFile[] }> {
+  const words = { ...originOf(w.p, w.repo, ctx.env), ...(flags.message ? { message: flags.message } : {}), ...(flags.name === undefined ? {} : { name: flags.name }) };
+  const bar = progress(ctx);
+  const made = store.register(change, words, sourceOf(w, disk), bar.start).finally(bar.stop);
+  return flags.name === undefined ? made : forAdmins(ctx, "name a version", " Run the command without --name.", made);
+}
+
+const sayMade = (ctx: Context, version: Version, sent: AssetFile[]) =>
+  ui(ctx.out).ok(`Version ${called(version)} is in Exwave: ${count(version.file_count)}, ${sent.length > 0 ? `${count(sent.length)} sent (${formatBytes(total(sent))})` : "nothing new to send"}`);
+
 /** Makes the version, then brings this disk in step with what the person chose. */
-async function send(ctx: Context, store: AssetStore, s: Sending, flags: AssetsFlags): Promise<{ version: Version; sent: AssetFile[]; origin: ReturnType<typeof originOf> }> {
+async function send(ctx: Context, store: AssetStore, s: Sending, flags: AssetsFlags): Promise<{ version: Version; sent: AssetFile[] }> {
   const { state, p } = s;
   const u = ui(ctx.out);
-  const origin = { ...originOf(p, s.repo, ctx.env), ...(flags.message ? { message: flags.message } : {}) };
-  const words = { ...origin, ...(flags.name === undefined ? {} : { name: flags.name }) };
-  const bar = progress(ctx);
-  const { version, sent } = await settled(ctx, s, { force: flags.force, ask: !flags.yes, advice: fromCommit(s) ? () => howToSettle(s, store) : undefined }, () => {
-    const made = store.register(s.change, words, sourceOf(s, s.disk), bar.start);
-    return flags.name === undefined ? made : forAdmins(ctx, "name a version", " Run the command without --name.", made);
-  }).finally(bar.stop);
+  const { version, sent } = await settled(ctx, s, HERE, { force: flags.force, ask: !flags.yes }, () => make(ctx, store, s, s.change, flags, s.disk));
   showChanges(ctx, s);
-  const ready = () => u.ok(`Version ${called(version)} is in Exwave: ${count(version.file_count)}, ${sent.length > 0 ? `${count(sent.length)} sent (${formatBytes(total(sent))})` : "nothing new to send"}`);
-  // It is not what this disk has, nor what the commit names: nothing to remember here.
-  if (fromCommit(s)) {
-    ready();
-    return { version, sent, origin };
-  }
   markSent(state, s.change, s.disk);
   state.save();
   await placeTheirs(ctx, store, s);
-  // A version that builds on others' changes: this disk does not have them yet.
-  let behind = !s.change.replace && version.number !== state.version && (s.change.merge !== undefined || (version.based_on ?? undefined) !== state.version);
+  // The lock file can name a version that was not pulled here, such as after a git pull.
+  let behind = !s.change.replace && version.number !== state.version && s.change.based_on !== (state.version || undefined);
   if (behind && version.file_count === s.disk.size) {
     const files = await store.versionFiles(version.number);
     behind = files.some((f) => s.disk.get(f.path)?.sha256 !== f.sha256);
   }
   if (!behind) state.version = version.number;
   state.save();
-  ready();
+  sayMade(ctx, version, sent);
   if (lock(s, version.number)) u.line(`Commit ${p.lockName}: it names the version that goes with your code.`);
-  if (behind) u.line(`It can have changes from others that are not on this computer. Get them with ${u.c.code("exwave assets pull")}`);
-  return { version, sent, origin };
+  if (behind) u.line(`It has files that are not on this computer yet. Get them with ${u.c.code("exwave assets pull")}`);
+  return { version, sent };
 }
 
 /** Puts the files here for which the person took the colleague's side. */
@@ -252,6 +237,9 @@ async function placeTheirs(ctx: Context, store: AssetStore, s: Sending): Promise
 
 /** The lock file names versions of the project's own game, not of another one an env points at. */
 const ownGame = (config: Config) => config.project?.game !== undefined && config.game === config.project.game;
+
+/** Git carries the version with the code. */
+const inGit = (w: Work) => w.repo !== undefined && ownGame(w.p.config);
 
 /** True when the lock file changed, and should be committed. */
 function lock(w: Work, version: number): boolean {
@@ -301,7 +289,7 @@ async function push(ctx: Context, flags: AssetsFlags): Promise<void> {
   if (flags.dryRun) {
     const { files } = s.change;
     const storage = await store.storage();
-    const missing = storage ? (await settled(ctx, s, { force: flags.force, ask: false }, () => store.compare(s.change))).to_send : { files: files.length, bytes: total(files) };
+    const missing = storage ? (await settled(ctx, s, HERE, { force: flags.force, ask: false }, () => store.compare(s.change))).to_send : { files: files.length, bytes: total(files) };
     if (ctx.out.json) return printJson(ctx.out, { files: s.disk.size, to_send: missing, dry_run: true });
     showChanges(ctx, s);
     return u.info(`Would send ${count(missing.files)} (${formatBytes(missing.bytes)}). Nothing was changed.`);
@@ -444,16 +432,6 @@ async function pullGameFiles(ctx: Context, config: Config, project: AssetsProjec
 
 const lockOf = (w: Work) => (ownGame(w.p.config) ? lockState(w.p.lock, w.p.config.game!, w.repo) : {});
 
-/** A version, or undefined when there is none (any more). */
-async function find(store: AssetStore, ref: string | number): Promise<Version | undefined> {
-  try {
-    return await store.version(String(ref));
-  } catch (e) {
-    if (e instanceof CliError && e.apiError?.code === "version_not_found") return undefined;
-    throw e;
-  }
-}
-
 /** The version in the lock file. In a Git conflict there are two, and Exwave joins them: this never picks one. */
 function lockedVersion(w: Work): number | undefined {
   const { version, conflict } = lockOf(w);
@@ -477,7 +455,39 @@ async function pull(ctx: Context, ref: string | undefined, flags: AssetsFlags): 
     throw e;
   }
   const { number } = version;
+  const locked = ref === "latest" && inGit(w) ? lockedVersion(w) : undefined;
+  if (locked !== undefined && locked !== number) throw new CliError(`This project uses version ${locked}, and the newest is ${number}. To bring it into your project: exwave assets merge ${number}`, EXIT.usage);
   await checkGitignore(ctx, w, flags);
+  await getVersion(ctx, w, store, number, flags);
+}
+
+/** `assets merge`: Exwave joins two versions, and this gets the result. */
+async function merge(ctx: Context, ref: string | undefined, flags: AssetsFlags): Promise<void> {
+  const p = requireAssets(ctx, flags);
+  const w = start(ctx, p);
+  const { version, conflict } = lockOf(w);
+  if (!inGit(w)) throw new UsageError("exwave assets merge is for a project in a Git repository. Get the newest version with: exwave assets pull latest");
+  if (conflict && ref) throw new UsageError(`Git has a conflict in ${p.lockName}. Join its two versions first: exwave assets merge`);
+  if (!conflict && !ref) throw new UsageError(`Git has no conflict in ${p.lockName}. To bring another version into the project, name it: exwave assets merge 42`);
+  if (!conflict && version === undefined) throw new UsageError(`${p.lockName} names no version yet. Get one with: exwave assets pull ${ref}`);
+  const store = await openStore(ctx, p.config, flags);
+  const base = conflict?.ours ?? version!;
+  const other = conflict?.theirs ?? (await store.version(ref!)).number;
+  const both = `version ${base} and version ${other}`;
+  const o: Outgoing = { change: { git: true, based_on: base, merge: other, ...(conflict?.base === undefined ? {} : { merge_base: conflict.base }), files: [], removed: [] }, theirs: new Map() };
+  const sides = versions(`version ${base}`, `version ${other}`, (some) => `Nothing was changed: ${both} changed the same files. ${some}. Run exwave assets merge in a terminal to choose, or pass --force to keep version ${base}'s.`);
+  ui(ctx.out).info(`Joining ${both}`);
+  const made = await settled(ctx, o, sides, { force: flags.force, ask: !flags.yes }, () => make(ctx, store, w, o.change, flags));
+  sayMade(ctx, made.version, made.sent);
+  // First the number: when the download stops, exwave assets pull goes on with it.
+  lock(w, made.version.number);
+  await getVersion(ctx, w, store, made.version.number, { ...flags, force: false });
+  ui(ctx.out).line(conflict ? `Run git add ${p.lockName}, then finish what you were doing in Git.` : `Commit ${p.lockName}: it names the version that goes with your code.`);
+}
+
+/** Brings the folders and the lock file to a version. */
+async function getVersion(ctx: Context, w: Work, store: AssetStore, number: number, flags: AssetsFlags): Promise<void> {
+  const { p } = w;
   const listed = (await store.versionFiles(number)).map(({ path, sha256, size }) => ({ path, sha256, size }));
   ui(ctx.out).info(`Getting version ${number} from ${targetName(p.config)}`);
   const r = await sync(ctx, w, async () => store, listed, { force: flags.force });
@@ -642,7 +652,7 @@ async function ls(ctx: Context, ref: string | undefined, flags: AssetsFlags): Pr
   for (const line of table([["PATH", "SIZE", ""], ...rows.map((r) => [r.path, r.size === null ? "" : formatBytes(r.size), r.state])])) out.out(line.trimEnd());
 }
 
-/** `exwave assets add|tag|push|pull|ls`. */
+/** `exwave assets add|tag|push|pull|merge|ls`. */
 export async function assets(ctx: Context, argv: string[], flags: AssetsFlags): Promise<void> {
   const [command, first, ...more] = argv;
   const atMost = (n: number) => {
@@ -659,6 +669,9 @@ export async function assets(ctx: Context, argv: string[], flags: AssetsFlags): 
     case "pull":
       atMost(1);
       return pull(ctx, first, flags);
+    case "merge":
+      atMost(1);
+      return merge(ctx, first, flags);
     case "resolve":
       throw new UsageError(`exwave assets resolve is not needed. ${CHOOSE}`);
     case "ls":
@@ -740,9 +753,6 @@ export interface AssetsDeployment {
 
 const UNDOES = "Somebody changed this since your last deploy, and this deploy undoes it:";
 
-/** What the person agreed to, to notice when it is not the same any more. */
-const seen = (c: Comparison) => JSON.stringify([c.changed, c.files, c.access, c.undoes ?? []]);
-
 function showComparison(ctx: Context, c: Comparison): void {
   const u = ui(ctx.out);
   const parts = [
@@ -770,8 +780,8 @@ function settingsOf(config: Config): Settings {
 }
 
 /**
- * The assets part of `exwave deploy`. First compares with what is live, says who gets
- * which files, and asks; `run` then sends the files and makes them live in one step.
+ * The assets part of `exwave deploy`. Sends what changed here, compares with what is live, says
+ * who gets which files, and asks; `run` then makes them live in one step.
  */
 export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Promise<AssetsDeployment> {
   const u = ui(ctx.out);
@@ -780,40 +790,69 @@ export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Pro
   const w = start(ctx, p);
   if (!flags.dryRun) await checkGitignore(ctx, w, flags);
   const store = await openStore(ctx, p.config, flags);
-  // Without the folders, there is only what the commit says: the same as on a build machine.
+  // Without the folders there is only what the project says: the same as on a build machine.
   const build = Boolean(ctx.env.CI) || hasNoFolders(p, w.state);
-  const s = build ? await readBuild(ctx, w, flags) : await readChanges(ctx, w, flags);
+  const s = build ? undefined : await readChanges(ctx, w, flags);
   if (!flags.dryRun) await ensureStorage(ctx, store, flags);
   else if (!(await store.storage())) throw new CliError("This game does not use Asset Storage yet, so there is nothing live to compare with. To see what would be sent: exwave assets push --dry-run", EXIT.notFound);
-  return deployment(ctx, s, store, flags);
+  const unsent = s && (s.change.files.length + s.change.removed.length > 0 || s.change.replace !== undefined || flags.name !== undefined);
+  if (unsent && !flags.dryRun) await send(ctx, store, s, flags);
+  w.state.save();
+
+  // In a project with Git, and on a build machine: what the project names, on top of what is live.
+  const onLive = build || inGit(w);
+  const base = baseOf(w);
+  let change: Change | undefined;
+  if (onLive) {
+    const disk = build ? await readFolders(ctx, w, flags) : new Map<string, DiskFile>();
+    const top = build ? buildChanges(p, disk, w.state, flags.complete === true) : unsent && flags.dryRun ? withoutWas(s.change) : { files: [], removed: [] };
+    const commit = lockedVersion(w);
+    change = { ...top, based_on: "live", ...(commit === undefined ? {} : { commit_version: commit }) };
+  } else if (unsent && flags.dryRun) change = s.change;
+  else if (base === undefined) throw noFiles(p);
+  return deployment(ctx, w, store, change ?? base!, build || flags.dryRun ? flags : { ...flags, name: undefined });
 }
 
-/** Says when the version also has work that this person has not seen. */
-async function showOthers(ctx: Context, s: Sending, store: AssetStore, c: Comparison): Promise<void> {
-  if (s.change.based_on !== undefined) return;
-  const newest = await find(store, "latest");
-  if (!newest || newest.number === s.state.version || newest.number === c.live?.version) return;
-  ui(ctx.out).line(`Version ${called(newest)} has changes that are not on this computer. They go live too. To get them first: exwave assets pull latest`);
-}
+const withoutWas = ({ files, removed, replace }: Change): Change => ({ files: files.map(({ path, sha256, size }) => ({ path, sha256, size })), removed: removed.map(({ path }) => ({ path })), ...(replace ? { replace } : {}) });
 
-async function deployment(ctx: Context, s: Sending, store: AssetStore, flags: AssetsFlags): Promise<AssetsDeployment> {
+/** `what` goes live: a version as it is, or changes on top of what is live. */
+async function deployment(ctx: Context, w: Work, store: AssetStore, what: Change | number, flags: AssetsFlags): Promise<AssetsDeployment> {
   const u = ui(ctx.out);
-  const { p } = s;
-  s.state.save();
+  const { p } = w;
   const settings = settingsOf(p.config);
-  const advice = fromCommit(s) ? () => howToSettle(s, store) : undefined;
-  const checkFiles = (c: Comparison): Comparison => {
-    if (fromCommit(s) && c.files.total === 0 && !c.live?.version) throw noFiles(p);
+  const o: Outgoing | undefined = typeof what === "number" ? undefined : { change: what, theirs: new Map() };
+  const commit_version = o?.change.commit_version;
+  const onLive = o?.change.based_on === "live";
+  const live = <T>(work: Promise<T>) => forAdmins(ctx, "make files live", ` ${typeof what === "number" || commit_version !== undefined ? `Version ${commit_version ?? what} is in Exwave: ask one of them to run exwave deploy assets.` : "Send your files for the team with: exwave assets push"}`, work);
+
+  let number: number | null | undefined;
+  const liveSides = versions("the live version", "your project", (some, n) =>
+    `Nothing was deployed: ${n === 1 ? "a file was" : "files were"} made live outside your project, and your project changes ${n === 1 ? "it" : "them"} too. ${some}. To bring the live files into your project, run exwave assets merge ${number ?? "with the number of the live version"} on your computer and commit ${p.lockName}. To replace them with your project's, pass --force.`, true);
+  const settle = async <T>(ask: boolean, work: () => Promise<T>): Promise<T> => {
+    if (!o) return work();
+    if (!onLive) return settled(ctx, o, HERE, { force: flags.force, ask: false }, work);
+    return settled(ctx, o, liveSides, { force: flags.force, ask }, async () => {
+      try {
+        return await work();
+      } catch (e) {
+        if (e instanceof CliError && e.apiError?.code === "files_changed") number = (await store.version("live")).number;
+        throw e;
+      }
+    });
+  };
+  const compare = async (): Promise<Comparison> => {
+    const c = await settle(!flags.yes && !flags.dryRun, () => live(store.compare({ ...(o ? o.change : { version: what as number }), ...settings })));
+    if (onLive && c.files.total === 0 && !c.live?.version) throw noFiles(p);
     return c;
   };
 
   if (flags.dryRun) {
-    const c = checkFiles(await settled(ctx, s, { force: flags.force, ask: false, advice }, () => store.compare({ ...s.change, ...settings })));
+    const c = await compare();
     if (ctx.out.json) printJson(ctx.out, { ...c, dry_run: true });
     else if (!c.changed) u.ok(`These files are already live: ${count(c.files.total)}`);
     else {
       showComparison(ctx, c);
-      await showOthers(ctx, s, store, c);
+      if (c.kept_live) u.line(c.kept_live.message);
       if (c.undoes?.length) u.warn(UNDOES);
       for (const x of c.undoes ?? []) u.line(x.message);
       u.info(`Would send ${count(c.to_send.files)} (${formatBytes(c.to_send.bytes)}). Nothing was changed.`);
@@ -836,79 +875,44 @@ async function deployment(ctx: Context, s: Sending, store: AssetStore, flags: As
     }
     undo = true;
   };
-
-  let version: Version | undefined;
-  const live = <T>(work: Promise<T>) => forAdmins(ctx, "make files live", ` ${version ? `Version ${version.number} is in Exwave: ask one of them to run exwave deploy assets.` : "Send your files for the team with: exwave assets push"}`, work);
-  /** The files on this disk before they are sent, then the version made from them. */
-  const compare = () => (version ? live(store.compare({ version: version.number, ...settings })) : settled(ctx, s, { ask: !flags.yes, advice }, () => live(store.compare({ ...s.change, ...settings }))));
-  const compareAndAsk = async (c: Comparison): Promise<Comparison> => {
+  const compareAndAsk = async (): Promise<Comparison> => {
+    const c = await compare();
+    if (c.changed) showComparison(ctx, c);
+    if (c.kept_live) u.line(c.kept_live.message);
     if (!c.changed) return c;
-    showComparison(ctx, c);
-    if (!version) await showOthers(ctx, s, store, c);
     await askToUndo(c);
     if (flags.yes) return c;
-    const question = `Make these files live for ${targetName(p.config)}?`;
     if (!ctx.prompt) throw new UsageError("Pass --yes to make these files live without a question.");
-    if (!(await ctx.prompt.confirm(question))) throw new CliError("Cancelled: nothing was deployed.", EXIT.error);
+    if (!(await ctx.prompt.confirm(`Make these files live for ${targetName(p.config)}?`))) throw new CliError("Cancelled: nothing was deployed.", EXIT.error);
     return c;
   };
 
-  let compared = await compareAndAsk(checkFiles(await compare()));
+  let compared = await compareAndAsk();
   return {
     async run() {
       const done = (version: number, changed: boolean, id?: string) => {
         if (ctx.out.json) printJson(ctx.out, { version, changed, deployment: id ?? null, files: compared.files });
         else u.ok(`Assets version ${version} is ${changed ? "" : "already "}live: ${count(compared.files.total)}`);
       };
-      const already = () => !compared.changed && compared.live?.version && flags.name === undefined;
-      const goLive = async (number: number, origin: Origin) => {
-        const { message, ...words } = { commit: settingsCommit(p, s.repo), ...origin };
-        const { commit_version } = s.change;
-        return live(store.deploy({ version: number, ...settings, expected_live: compared.live?.id ?? null, ...(undo ? { undo_changes: true as const } : {}), ...(commit_version === undefined ? {} : { commit_version }), ...words }));
-      };
-      const compareAgain = async (e: unknown, round: number) => {
-        const code = e instanceof CliError ? e.apiError?.code : undefined;
-        if ((code !== "live_changed" && code !== "undoes_changes") || round === 2) throw e;
-        u.warn("Something was changed in the meantime. Here is the new comparison:");
-        compared = await compareAndAsk(await compare());
-      };
-
-      if (fromCommit(s)) {
-        for (let round = 0; ; round++) {
-          // Also when nothing changes: Exwave has to know which commit is live.
-          const same = already();
-          if (same && s.change.commit_version === undefined) return done(compared.live!.version!, false);
-          // Made again after something else went live: it builds on what is live.
-          const { number, origin } = same ? { number: compared.live!.version!, origin: originOf(p, s.repo, ctx.env) } : await send(ctx, store, s, flags).then((m) => ({ number: m.version.number, origin: m.origin }));
-          try {
-            const d = await goLive(number, origin);
-            return done(d.version, compared.changed, d.id);
-          } catch (e) {
-            await compareAgain(e, round);
-          }
-        }
-      }
-
-      if (already()) {
-        await placeTheirs(ctx, store, s);
-        s.state.save();
-        return done(compared.live!.version!, false);
-      }
-      const made = await send(ctx, store, s, flags);
-      version = made.version;
-      // A colleague can push between the comparison and this version, which then has their files too.
-      const now = await compare();
-      if (seen(now) !== seen(compared)) {
-        u.warn("A colleague pushed in the meantime. Here is the new comparison:");
-        compared = await compareAndAsk(now);
-      }
       for (let round = 0; ; round++) {
+        const same = !compared.changed && flags.name === undefined && (onLive || compared.live?.version === what) ? compared.live?.version : undefined;
+        // Also when nothing changes: Exwave has to know which of the project's versions is live.
+        if (same && commit_version === undefined) return done(same, false);
+        let version = same || (typeof what === "number" ? what : undefined);
+        if (!version) {
+          const made = await settle(!flags.yes, () => make(ctx, store, w, o!.change, flags));
+          if (made.version.number !== commit_version) sayMade(ctx, made.version, made.sent);
+          version = made.version.number;
+        }
         try {
-          const d = await goLive(version.number, made.origin);
-          return done(d.version, d.id !== compared.live?.id, d.id);
+          const { message, ...words } = { commit: settingsCommit(p, w.repo), ...originOf(p, w.repo, ctx.env), ...(flags.message ? { message: flags.message } : {}) } as Origin;
+          const d = await live(store.deploy({ version, ...settings, expected_live: compared.live?.id ?? null, ...(undo ? { undo_changes: true as const } : {}), ...(commit_version === undefined ? {} : { commit_version }), ...words }));
+          return done(d.version, compared.changed, d.id);
         } catch (e) {
-          await compareAgain(e, round);
-          if (already()) return done(compared.live!.version!, false);
+          const code = e instanceof CliError ? e.apiError?.code : undefined;
+          if ((code !== "live_changed" && code !== "undoes_changes") || round === 2) throw e;
+          u.warn("Something was changed in the meantime. Here is the new comparison:");
+          compared = await compareAndAsk();
         }
       }
     },

@@ -13,7 +13,6 @@ interface FakeVersion {
   files: AssetFile[];
   based_on?: number | null;
   merged?: number | null;
-  on_branch?: boolean;
   branch?: string;
   commit?: string;
   message?: string;
@@ -49,10 +48,10 @@ export class FakeAssets {
   serverKey = false;
   /** A member's key: sends and gets versions, nothing else. */
   memberKey = false;
+  /** What the comparison says stays, because somebody made it live by hand. */
+  keptLive: { files: number; examples: string[]; message: string } | null = null;
   /** Runs before a deployment is made, to let something else go live first. */
   beforeDeploy?: () => void;
-  /** Runs after a comparison, to let a colleague push first. */
-  beforeVersion?: () => void;
   /** What a deployment would undo of the changes somebody else made. */
   undoes: { kind: string; tag: string | null; files: number; examples: string[]; message: string }[] = [];
   private links = new Map<string, { sha256: string; size: number }>();
@@ -92,7 +91,7 @@ export class FakeAssets {
   }
   private find(ref: string): FakeVersion | undefined {
     if (ref === "live") return this.live?.version ? this.versions[this.live.version - 1] : undefined;
-    if (ref === "latest") return [...this.versions].reverse().find((v) => !v.on_branch);
+    if (ref === "latest") return this.versions.at(-1);
     return this.versions.find((v) => String(v.number) === ref || v.name === ref);
   }
   /** Does version `v` build on `x`, or was `x` merged into it? */
@@ -120,12 +119,13 @@ export class FakeAssets {
       } else if (f) list.set(path, f);
       else list.delete(path);
     };
-    if (body.merge !== undefined && !(base && this.contains(base.number, Number(body.merge)))) {
+    const known = body.merge_base ?? (fromLive ? last : undefined);
+    if (body.merge !== undefined && (known !== undefined || !(base && this.contains(base.number, Number(body.merge))))) {
       const from = this.find(String(body.merge))!;
-      // Where the branch left: the last version of its line that is also below the base.
+      // Where both started: Git's number, or the last version of its line that is also below the base.
       const line = (v: FakeVersion | undefined): number[] => (v ? [v.number, ...line(this.find(String(v.based_on)))] : []);
       const below = new Set([...line(base), ...line(base).map((n) => this.find(String(n))!.merged)]);
-      const start = fromLive && last !== undefined ? this.find(String(last)) : this.find(String(line(from).find((n) => below.has(n))));
+      const start = this.find(String(known ?? line(from).find((n) => below.has(n))));
       const [then, there] = [start?.files ?? [], from.files].map((fs) => new Map(fs.map((f) => [f.path, f])));
       for (const path of new Set([...then!.keys(), ...there!.keys()])) {
         const [a, b] = [then!.get(path), there!.get(path)];
@@ -136,6 +136,12 @@ export class FakeAssets {
     for (const { path, sha256, size, was } of body.files ?? []) set(path, was, { path, sha256, size });
     for (const { path, was } of body.removed ?? []) set(path, was, undefined);
     return { base, files: [...list.values()].sort((a, b) => (a.path < b.path ? -1 : 1)), conflicts };
+  }
+  /** Without Git, a push must be on top of the newest version. */
+  private notLatest(body: any): Response | undefined {
+    const newest = this.versions.at(-1);
+    if (body.version || body.git || body.based_on === "live" || !newest || body.based_on === newest.number) return undefined;
+    return this.error(409, "not_latest", { latest: newest.number, author: newest.author ?? null });
   }
   private changedToo = (conflicts: object[]) => this.error(409, "files_changed", { conflict_count: conflicts.length, conflicts: conflicts.slice(0, 1000) });
   posts(path: string): Call[] {
@@ -176,6 +182,7 @@ export class FakeAssets {
       to_send: { files: send.length, bytes: send.reduce((n, f) => n + f.size, 0) },
       access: open.length > 0 ? [{ effect: "opens", files: open.length, examples: open.map((f) => f.path), message: `${open.length} files open to every player` }] : [],
       undoes: this.undoes,
+      kept_live: this.keptLive,
       warnings: Object.entries(tags).flatMap(([t, ps]) => (files.some((f) => ps.some((p) => f.path.startsWith(p))) ? [] : [{ code: "tag_matches_nothing", tag: t, message: `The tag ${t} covers no file` }])),
     };
   }
@@ -238,6 +245,8 @@ export class FakeAssets {
       return Response.json({ data: body.sha256.map((s: string) => (this.contents.has(s) ? { sha256: s, size: 1, url: `https://storage.test/${s}`, expires_at: "" } : { sha256: s, error: { code: "not_found" } })) });
     }
     if (path === "/versions" && method === "POST") {
+      const late = this.notLatest(body);
+      if (late) return late;
       const { base, files, conflicts } = this.apply(body);
       if (conflicts.length > 0) return this.changedToo(conflicts);
       const missing = files.filter((f) => !this.contents.has(f.sha256));
@@ -250,7 +259,7 @@ export class FakeAssets {
         return Response.json(this.view(base));
       }
       const { branch, commit, message, author, name, merge } = body;
-      this.versions.push({ branch, commit, message, author, name, files, merged: merge ?? null, based_on: base?.number ?? null, on_branch: body.based_on !== undefined, number: this.versions.length + 1 });
+      this.versions.push({ branch, commit, message, author, name, files, merged: merge ?? null, based_on: base?.number ?? null, number: this.versions.length + 1 });
       return Response.json(this.view(this.versions.at(-1)!), { status: 201 });
     }
     if (path === "/versions") return Response.json({ data: [...this.versions].reverse().slice(0, Number(url.searchParams.get("limit"))).map((v) => this.view(v)), next_cursor: null });
@@ -268,14 +277,12 @@ export class FakeAssets {
       return v ? Response.json(this.view(v)) : this.error(404, "version_not_found");
     }
     if (path === "/deployments/preview") {
+      const late = this.notLatest(body);
+      if (late) return late;
       const { base, files, conflicts } = body.version ? { base: undefined, files: this.versions[body.version - 1]!.files, conflicts: [] } : this.apply(body);
       if (conflicts.length > 0) return this.changedToo(conflicts);
       const same = JSON.stringify(files) === JSON.stringify(base?.files ?? []) && (body.merge === undefined || (base !== undefined && this.contains(base.number, Number(body.merge))));
-      const answer = { ...this.compare(files, body), version: body.version ?? (same ? (base?.number ?? null) : null) };
-      const before = this.beforeVersion;
-      this.beforeVersion = undefined;
-      before?.();
-      return Response.json(answer);
+      return Response.json({ ...this.compare(files, body), version: body.version ?? (same ? (base?.number ?? null) : null) });
     }
     if (path === "/deployments") {
       const before = this.beforeDeploy;

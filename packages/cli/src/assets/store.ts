@@ -33,24 +33,25 @@ export interface Version extends Origin {
   total_bytes: number;
   /** The version it builds on. */
   based_on?: number | null;
-  /** Made on a Git branch: apart until the branch is merged. */
-  on_branch?: boolean;
   live_in: string[];
   created_at: string;
 }
 
-/** What a push changes, on top of the newest version or of `based_on`. */
+/** What a push changes, on top of `based_on`. */
 export interface Change {
+  /** The version it builds on goes with the code, in the lock file. Without it, Exwave refuses a push that isn't on top of the newest version. */
+  git?: true;
   /** `was`: what this computer had before, null for nothing. Left out, the file counts whatever happened since. */
   files: (AssetFile & { was?: string | null })[];
   removed: { path: string; was?: string | null }[];
   /** Folders that are complete as sent. */
   replace?: string[];
   based_on?: number | "live";
-  /** With "live": the version that the commit names. Exwave brings in what it changed since the last deploy from a commit. */
+  /** With "live": the version that the project names. */
   commit_version?: number;
-  /** A version of a Git branch that was merged. */
+  /** Another version to bring in, and the one that both started from. */
   merge?: number;
+  merge_base?: number;
 }
 
 /** A file that a colleague changed since this computer last had it. */
@@ -86,6 +87,8 @@ export interface Comparison {
   access: { effect: string; files: number; examples: string[]; message: string }[];
   /** What somebody else changed since the last deployment, and this one would undo. */
   undoes?: { files: number; examples: string[]; message: string }[];
+  /** What somebody made live outside the project, and stays. */
+  kept_live?: { files: number; examples: string[]; message: string } | null;
   warnings: { code: string; message: string }[];
 }
 

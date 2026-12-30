@@ -1,7 +1,8 @@
-name: Release binaries
+name: Release
 # On a version tag (pnpm release pushes it), builds the standalone exwave binaries for
 # Linux, macOS and Windows (x64 and arm64) and publishes them, with SHA256SUMS and the
-# install scripts, as the tag's GitHub release. Run it by hand to build without releasing.
+# install scripts, as the tag's GitHub release. Then it publishes the npm packages.
+# Run it by hand to build without releasing.
 on:
   push:
     tags: ["v*"]
@@ -43,6 +44,18 @@ jobs:
           dir="$(mktemp -d)" && (cd "$dir" && XDG_CACHE_HOME="$dir/.cache" "$OLDPWD/$bin" functions new hello && test -f functions/hello/index.ts)
       - name: Add the install scripts
         run: cp install/install.sh install/install.ps1 dist-bin/
+      - name: Pack the npm packages
+        run: |
+          pnpm build
+          for dir in functions cli exwave; do
+            (cd "packages/$dir" && pnpm pack --pack-destination "$GITHUB_WORKSPACE/npm-packages")
+          done
+          node scripts/publish.mjs npm-packages --dry-run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-packages
+          path: npm-packages/
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: unsigned-binaries
@@ -89,3 +102,24 @@ jobs:
             Or with npm: `npm install -g exwave`.
 
             The binaries carry no developer signature yet. The install scripts check each download against SHA256SUMS. If you download a binary with a browser instead, macOS may refuse to open it (run `xattr -d com.apple.quarantine exwave-darwin-*`) and Windows SmartScreen may warn about it.
+
+  # Last, because a version on npm can't be replaced. There is no npm token: npm trusts
+  # this repository, this file's name and the "npm" environment (README, Releasing), so
+  # renaming any of them stops publishing. It installs nothing: other code never runs in
+  # the job that may publish.
+  npm:
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest # npm accepts GitHub's own runners only
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # the signed message that npm checks instead of a token
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # npm 11.5.1 or later
+      - uses: actions/download-artifact@v4
+        with: { name: npm-packages, path: npm-packages }
+      - run: node scripts/publish.mjs npm-packages

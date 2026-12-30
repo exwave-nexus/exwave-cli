@@ -469,24 +469,34 @@ pnpm typecheck && pnpm test && pnpm build
 deno check packages/cli/runtime/main/index.ts
 ```
 
-Releasing a version: bump `version` in `packages/cli/package.json` and in
-`packages/exwave/package.json` (and its `workspace:` dependency; also
-`packages/functions` if it changed), commit, then:
+### Releasing
+
+Bump `version` in `packages/cli/package.json` and in `packages/exwave/package.json` (and its
+`workspace:` dependency; also `packages/functions` if it changed), run `pnpm install`, and
+merge to `main`. Then, from that commit:
 
 ```sh
-pnpm release            # or: bun run release; add --dry-run to try it
+pnpm release            # or: bun run release; add --dry-run to only run the checks
 ```
 
-`scripts/release.mjs` checks the versions match, runs typecheck, tests and build, then
-publishes to registry.npmjs.org in order: `@exwave-nexus/functions` (if its version is
-new), `@exwave-nexus/cli`, and `exwave` only once that cli version is visible on npm.
-It forces the public registry for the `@exwave-nexus` scope too, because a scope
-registry in `~/.npmrc` (e.g. GitHub Packages) wins over a plain `--registry`.
+`scripts/release.mjs` checks the versions and pushes the `vX.Y.Z` tag. The tag runs
+`.github/workflows/release.yml`, which tests, publishes the standalone binaries (with
+`SHA256SUMS` and `install/install.sh` / `install/install.ps1`) as that tag's GitHub release,
+then publishes to npm in order: `@exwave-nexus/functions` (if its version is new),
+`@exwave-nexus/cli`, and `exwave` once that cli version is visible. If a job fails, rerun the
+failed jobs: versions already on npm are skipped.
 
-Pushing the `vX.Y.Z` tag (the last step of `pnpm release`) runs
-`.github/workflows/release.yml`, which builds the standalone binaries and publishes them,
-with `SHA256SUMS` and `install/install.sh` / `install/install.ps1`, as that tag's GitHub
-release. To build the binaries locally (Bun cross-compiles every target from any OS):
+There is no npm token. Each package trusts this repository's `release.yml` and its `npm`
+environment, which only `v*` tags can use ([trusted publishing](https://docs.npmjs.com/trusted-publishers)).
+For a new package, publish its first version by hand, then:
+
+```sh
+npm trust github <package> --repo exwave-nexus/exwave-cli --file release.yml --env npm --allow-publish
+```
+
+Its next version must be published within 2 days, or npm drops the setup.
+
+To build the binaries locally (Bun cross-compiles every target from any OS):
 
 ```sh
 bun run build:binaries                                  # all six, plus SHA256SUMS, in dist-bin/

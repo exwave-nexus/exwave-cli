@@ -5,6 +5,7 @@ import type { Context } from "../context.js";
 import { CliError, EXIT, UsageError } from "../errors.js";
 import { operation } from "../operations.js";
 import { printJson } from "../output.js";
+import { sayTarget } from "./target.js";
 import { bindRemote } from "../remote.js";
 import { objectLines } from "../render.js";
 
@@ -163,8 +164,9 @@ async function run(ctx: Context, provider: Provider, argv: string[]): Promise<nu
   if (sub === "set" && !changes) throw new UsageError(`Nothing to change. ${see}`);
 
   const remote = { platform: flags.platform as string, env: flags.env as string, org: flags.org as string };
-  const config = loadConfig(ctx.cwd, ctx.env, { platform: remote.platform });
-  await bindRemote(ctx, config, remote, undefined);
+  const config = loadConfig(ctx.cwd, ctx.env, { platform: remote.platform, envName: remote.env });
+  await bindRemote(ctx, config, remote, { changes: sub === "set" });
+  if (sub === "set") sayTarget(ctx, config);
   if (!config.apiKey) throw new CliError("No API key. Run exwave login, or set EXWAVE_API_KEY.", EXIT.auth);
   const client = new ApiClient(ctx.apiUrl, config.apiKey, ctx.fetch, ctx.env.EXWAVE_API_KEY ? "Check EXWAVE_API_KEY." : "Run: exwave login");
   const path = { platform: config.platform! };

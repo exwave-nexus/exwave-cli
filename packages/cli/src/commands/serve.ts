@@ -2,17 +2,18 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Config } from "../config.js";
-import { DEFAULT_AUTH_MOCK_PORT, DEFAULT_FUNCTIONS_PORT, UUID } from "../constants.js";
+import { DEFAULT_AUTH_MOCK_PORT, DEFAULT_FUNCTIONS_PORT } from "../constants.js";
 import type { Context } from "../context.js";
 import { edgeRuntimeCommand, type Runner, run } from "../edge-runtime.js";
-import { choose, resolveEnvironment } from "../environments.js";
 import { CliError } from "../errors.js";
 import { extractEmbedded, standalone } from "../standalone.js";
 import { checkAuthMock } from "../local-check.js";
 import type { Output } from "../output.js";
-import { envPlatforms, findPlatform, optionalEnvironment } from "../remote.js";
+import { bindIfPossible } from "../remote.js";
+import { databaseUrl } from "../run-values.js";
 import { parseDotenv } from "../validate.js";
 import { listLocalFunctions } from "./bundle.js";
+import { targetName } from "./target.js";
 
 const NO_PLATFORM = "00000000-0000-0000-0000-000000000000";
 
@@ -40,6 +41,8 @@ export interface ServePlan {
   runner: Runner;
   port: number;
   platformId: string;
+  /** The game and environment, for the banner. */
+  target: string;
   jwksUrl: string;
   /** Where the player tokens come from, for the banner. */
   auth: string;
@@ -50,48 +53,21 @@ export interface ServePlan {
 }
 
 /**
- * Works out what `serve` runs (section 8): the game from `--game`, else the env's
- * functions_url reference, else EXWAVE_GAME and exwave.toml; the port from `--port`,
- * else that reference; the JWKS from the env's auth reference (the local mock through
- * host.docker.internal, or Exwave Auth); EXWAVE_DATABASE_URL from the env's postgresql_url
- * reference unless .env.local sets it.
+ * Works out what `serve` runs: the chosen environment's ID; the JWKS from the local auth
+ * mock when it runs for that environment, else from Exwave Auth; EXWAVE_DATABASE_URL from
+ * the environment's database when `[run]` uses a database, unless .env.local sets it.
  */
 export async function planServe(ctx: Context, config: Config, opts: ServeOptions = {}): Promise<ServePlan> {
   const fns = listLocalFunctions(config);
   if (fns.length === 0) throw new CliError("No functions in functions/. Create one with: exwave functions new <name>");
   const warnings: string[] = [];
-  const env = await optionalEnvironment(ctx, opts);
+  const bound = await bindIfPossible(ctx, config, opts);
+  if (!bound) warnings.push(`No game: functions see EXWAVE_PLATFORM_ID=${NO_PLATFORM}. Run exwave init, or pass --game.`);
+  const platformId = bound ? config.platform! : NO_PLATFORM;
+  const port = opts.port ?? DEFAULT_FUNCTIONS_PORT;
 
-  let platformId: string | undefined;
-  if (opts.platform) {
-    platformId = UUID.test(opts.platform) ? opts.platform : (await findPlatform(ctx, opts.platform)).platform.id;
-  } else if (env && envPlatforms(env, "functions_url").length > 0) {
-    platformId = (
-      await choose(ctx, envPlatforms(env, "functions_url"), (p) => p.slug, `Env ${env.name} has functions on several platforms`, "Pass --game <slug>.")
-    ).id;
-  } else if (config.platform) {
-    platformId = UUID.test(config.platform) ? config.platform : (await findPlatform(ctx, config.platform)).platform.id;
-  }
-  if (!platformId) {
-    warnings.push(`No platform: functions see EXWAVE_PLATFORM_ID=${NO_PLATFORM}. Use an env, or pass --game.`);
-    platformId = NO_PLATFORM;
-  }
-  platformId = platformId.toLowerCase();
-  const refs = (env?.references ?? []).filter((r) => r.platform.id.toLowerCase() === platformId);
-
-  const port = opts.port ?? refs.find((r) => r.kind === "functions_url" && r.target === "local")?.localPort ?? DEFAULT_FUNCTIONS_PORT;
-
-  // Player tokens: the env's auth reference; without one, the local mock when it runs for this platform.
-  const pk = refs.find((r) => r.kind === "publishable_key");
-  let authPort: number | undefined;
-  if (pk?.target === "local") {
-    authPort = pk.localPort ?? DEFAULT_AUTH_MOCK_PORT;
-    const w = await checkAuthMock(ctx.fetch, authPort, platformId, env!.name);
-    if (w) warnings.push(w);
-  } else if (!pk && platformId !== NO_PLATFORM) {
-    const probe = await checkAuthMock(ctx.fetch, DEFAULT_AUTH_MOCK_PORT, platformId, "");
-    if (!probe) authPort = DEFAULT_AUTH_MOCK_PORT;
-  }
+  const mock = bound && !(await checkAuthMock(ctx.fetch, DEFAULT_AUTH_MOCK_PORT, platformId, config.envName));
+  const authPort = mock ? DEFAULT_AUTH_MOCK_PORT : undefined;
   const jwksUrl = authPort ? `http://host.docker.internal:${authPort}/orbit/v1/jwks` : `${ctx.authOrigin}/orbit/v1/jwks`;
   const auth = authPort ? `the auth mock on port ${authPort}` : ctx.authOrigin;
 
@@ -100,11 +76,8 @@ export async function planServe(ctx: Context, config: Config, opts: ServeOptions
   for (const k of Object.keys(secrets)) {
     if (k.startsWith("EXWAVE_") && k !== "EXWAVE_DATABASE_URL") delete secrets[k];
   }
-  if (env && !secrets.EXWAVE_DATABASE_URL && refs.some((r) => r.kind === "postgresql_url")) {
-    const resolved = await resolveEnvironment(ctx, env, "functions serve");
-    const pg = resolved.variables.filter((v) => v.kind === "postgresql_url" && v.platformId.toLowerCase() === platformId);
-    const chosen = pg.find((v) => v.postgresqlRole === "app") ?? pg[0];
-    if (chosen) secrets.EXWAVE_DATABASE_URL = chosen.value;
+  if (config.bound?.account && !secrets.EXWAVE_DATABASE_URL && Object.values(config.project?.run ?? {}).includes("database_url")) {
+    secrets.EXWAVE_DATABASE_URL = await databaseUrl(ctx, config);
   }
 
   const runner = edgeRuntimeCommand(["start", "--main-service", "/home/main", "--port", "9000"], {
@@ -124,7 +97,7 @@ export async function planServe(ctx: Context, config: Config, opts: ServeOptions
     // Docker Desktop resolves host.docker.internal by itself; Linux needs the host gateway.
     dockerArgs: ["--init", ...(process.platform === "linux" ? ["--add-host", "host.docker.internal:host-gateway"] : [])],
   });
-  return { runner, port, platformId, jwksUrl, auth, functions: fns, secretNames: Object.keys(secrets), warnings };
+  return { runner, port, platformId, target: bound ? targetName(config) : platformId, jwksUrl, auth, functions: fns, secretNames: Object.keys(secrets), warnings };
 }
 
 /**
@@ -144,7 +117,7 @@ export async function serve(ctx: Context, config: Config, opts: ServeOptions = {
 
 function printBanner(out: Output, plan: ServePlan, player: string | undefined): void {
   for (const w of plan.warnings) out.err(`Warning: ${w}`);
-  out.err(`Serving ${plan.functions.length} function(s) for platform ${plan.platformId} on the pinned edge-runtime:`);
+  out.err(`Serving ${plan.functions.length} function(s) for ${plan.target} on the pinned edge-runtime:`);
   for (const f of plan.functions) out.err(`  http://localhost:${plan.port}/${plan.platformId}/${f}  (or /${f})`);
   out.err(`Player tokens are verified with ${plan.auth}. Calls without one are anonymous` + (player ? `, except that they run as ${player} (--player, never verified).` : "."));
   if (plan.secretNames.length > 0) out.err(`Function env: ${plan.secretNames.join(", ")}`);

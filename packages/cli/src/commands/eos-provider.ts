@@ -5,6 +5,7 @@ import type { Context } from "../context.js";
 import { CliError, EXIT, UsageError } from "../errors.js";
 import { operation } from "../operations.js";
 import { printJson } from "../output.js";
+import { sayTarget } from "./target.js";
 import { bindRemote } from "../remote.js";
 import { objectLines } from "../render.js";
 
@@ -94,8 +95,9 @@ export async function eosProvider(ctx: Context, argv: string[]): Promise<number>
   if (sub === "get" && setFlags) throw new UsageError("get takes no settings flags; use: exwave api auth providers eos set …");
   if (sub === "set" && !setFlags) throw new UsageError("Nothing to change. Pass --enabled, --disabled, --product-id, --client-id or --deployment-id.");
 
-  const config = loadConfig(ctx.cwd, ctx.env, { platform: v.platform });
-  await bindRemote(ctx, config, { platform: v.platform, env: v.env, org: v.org }, undefined);
+  const config = loadConfig(ctx.cwd, ctx.env, { platform: v.platform, envName: v.env });
+  await bindRemote(ctx, config, { platform: v.platform, env: v.env, org: v.org }, { changes: sub === "set" });
+  if (sub === "set") sayTarget(ctx, config);
   if (!config.apiKey) throw new CliError("No API key. Run exwave login, or set EXWAVE_API_KEY.", EXIT.auth);
   const client = new ApiClient(ctx.apiUrl, config.apiKey, ctx.fetch, ctx.env.EXWAVE_API_KEY ? "Check EXWAVE_API_KEY." : "Run: exwave login");
   const path = { platform: config.platform! };

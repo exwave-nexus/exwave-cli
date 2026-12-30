@@ -8,7 +8,7 @@ import { exchangeForPlayerToken } from "./player-token.js";
  * Exwave player access token, as a game does (see player-token.ts).
  */
 
-const COMMON_FLAGS = `  --game <slug>             else EXWAVE_GAME, exwave.toml, or the env's game
+const COMMON_FLAGS = `  --game <slug>             else EXWAVE_GAME, or exwave.toml
   --json                    print Exwave's JSON answer, with the decoded claims`;
 
 export const STEAM_TOKEN_HELP = `Usage: exwave api auth tokens steam --app-id <id> --ticket <hex|-> [--game <slug>] [--json]

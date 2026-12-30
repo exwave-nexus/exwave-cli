@@ -8,7 +8,7 @@ import { HAND_SUBCOMMANDS } from "./commands-table.js";
 import { assets, ASSETS_HELP } from "./commands/assets.js";
 import { CI_HELP, functionsCi } from "./commands/functions-ci.js";
 import { deploy } from "./commands/deploy.js";
-import { envList, envShow, envWrite, runWithEnv, use } from "./commands/env.js";
+import { envCreate, envDelete, envList, envWrite, runWithEnv, use } from "./commands/env.js";
 import { logs } from "./commands/logs.js";
 import { mcpCommand, offerMcpSetup } from "./mcp/index.js";
 import { deployments, list, remove, rollback, secretsList, secretsSet, secretsUnset } from "./commands/manage.js";
@@ -17,6 +17,7 @@ import { serve } from "./commands/serve.js";
 import { server, SERVER_HELP } from "./commands/server.js";
 import { type AfterInit, init } from "./commands/init.js";
 import { status } from "./commands/status.js";
+import { sayTarget } from "./commands/target.js";
 import { DB_HELP, db, deployTask, gameLogs } from "./commands/tasks.js";
 
 import { loadConfig } from "./config.js";
@@ -55,13 +56,14 @@ Start here:
 Account and project:
   logout                        Revoke this machine's keys and forget them
   whoami                        Your user and organizations, or the API key in EXWAVE_API_KEY
-  use [name] [--clear]          Pick this project's env (saved in .exwave/env.json, ignored by git)
-  run [--env <name>] -- <cmd>   Run a command with the env's variables
-  env list | show | write       Your envs, and writing one to a dotenv file
+  use [name] [--clear]          Choose this folder's environment (saved in .exwave/env.json, ignored by git)
+  env list | create | delete    The game's environments, such as dev
+  run [--env <name>] -- <cmd>   Run your app with the values of an environment
+  env write                     Write those values to a dotenv file
 
 Game backend:
   functions <command>           Exwave Functions: new, serve, deploy, list, logs, secrets… (exwave functions --help)
-  auth serve                    Run the local auth mock for the env's platform
+  auth serve                    Run sign-in on this computer, with test players
 
 Everything else, one command per API operation:
   api <service> <command>       e.g. exwave api platforms list (exwave api --help for the services)
@@ -71,9 +73,10 @@ Not in the API yet, so only in Nexus:
 ${NOT_YET}
 
 Global options:
-  --env <name>                  The env to use (else EXWAVE_ENV, .exwave/env.json, your default, the org default)
+  --env <name>                  The game's environment (else EXWAVE_ENV, then exwave use). With none chosen: the
+                                game's only other environment, or a question; a build machine stops instead
   --org <slug>                  The organization, when several have a match
-  --game <slug>                 The game: overrides EXWAVE_GAME, exwave.toml and the env
+  --game <slug>                 The game: overrides EXWAVE_GAME and exwave.toml
   --json                        Print JSON instead of text (errors too, on stderr); never asks
   --no-input                    Never ask: fail with the flag to pass instead (also when CI is set)
   -h, --help, -v, --version
@@ -84,7 +87,7 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 not signed in (401), 4 permission denied (
 
 Environment:
   EXWAVE_API_KEY                Organization API key (exn_…), for CI; takes precedence over exwave login
-  EXWAVE_ENV                    Env name
+  EXWAVE_ENV                    Environment, such as dev
   EXWAVE_GAME                   Game slug or UUID
   EXWAVE_LOGS_API_KEY           Separate key for logs, if you keep them apart
   EXWAVE_API_URL                The developer API (default https://api.exwave.net)
@@ -116,13 +119,27 @@ const TOP_HELP: Record<string, string> = {
   functions ci setup | status | resume | remove                  Deploy on every push to GitHub (exwave functions ci --help)
 
 More, one command per API operation: exwave api functions --help`,
-  env: `exwave env: Environments
+  env: `exwave env: the environments of your game, such as dev next to production
 
-  env list                                          Your envs: usable or not, defaults, and the one this project uses
-  env show [name]                                   An env's references (no values)
-  env write [--env <name>] [--file .env] [--yes]    Merge the env's variables into a dotenv file
+  env list                     The environments, and the one this folder uses
+  env create <name>            Create an empty one, with its own data and the game's plan
+  env delete <name> [--yes]    Delete one with everything in it; asks first
+  env write [--env <name>] [--local] [--file .env] [--yes]
+                               Write the values that [run] names in exwave.toml to a dotenv file
 
-More, one command per API operation: exwave api env --help`,
+Choose one for this folder with exwave use <name>, or for one command with --env <name>.`,
+  run: `exwave run [--env <name>] [--local] -- <command>: run your app with an environment's values
+
+exwave.toml names the variables your app reads, and the environment gives the values:
+
+  [run]
+  EXWAVE_PUBLISHABLE_KEY = "publishable_key"
+  EXWAVE_FUNCTIONS_URL = "functions_url"
+  DATABASE_URL = "database_url"
+
+  --env <name>    The environment (default: the one this folder uses)
+  --local         Sign-in from exwave auth serve and functions from exwave functions serve,
+                  on this computer; the database stays the environment's`,
   logs: `exwave logs: the game's logs
 
   logs                         Follow new lines live (Ctrl-C to stop)
@@ -167,7 +184,7 @@ More: exwave functions --help, exwave assets --help, exwave server --help`,
   db: DB_HELP,
   auth: `exwave auth: player sign-in
 
-  auth serve [--port 4010] [--game <slug>]   Run the local auth mock for the env's game
+  auth serve [--port 4010] [--game <slug>]   Run sign-in on this computer, with test players
 
 More, one command per API operation: exwave api auth --help`,
 };
@@ -193,6 +210,7 @@ function parse(argv: string[]) {
       file: { type: "string" },
       player: { type: "string" },
       clear: { type: "boolean" },
+      local: { type: "boolean" },
       "no-browser": { type: "boolean" },
       engine: { type: "string" },
       "no-follow": { type: "boolean" },
@@ -455,22 +473,25 @@ export async function main(
         await whoami(ctx);
         return 0;
       case "use":
-        await use(ctx, command, { ...envFlags, clear: v.clear });
+        await use(ctx, command, { platform: v.platform, ...envFlags, clear: v.clear });
         return 0;
       case "run":
-        return await runWithEnv(ctx, dash >= 0 ? passthrough : p.slice(1), envFlags);
+        return await runWithEnv(ctx, dash >= 0 ? passthrough : p.slice(1), { platform: v.platform, ...envFlags, local: v.local });
       case "env":
         switch (command) {
           case "list":
           case "ls":
           case undefined:
-            await envList(ctx, envFlags);
+            await envList(ctx, { platform: v.platform, org: v.org });
             return 0;
-          case "show":
-            await envShow(ctx, args[0], envFlags);
+          case "create":
+            await envCreate(ctx, args[0], { platform: v.platform, org: v.org });
+            return 0;
+          case "delete":
+            await envDelete(ctx, args[0], { platform: v.platform, org: v.org, yes: v.yes });
             return 0;
           case "write":
-            await envWrite(ctx, { ...envFlags, file: v.file, yes: v.yes });
+            await envWrite(ctx, { platform: v.platform, ...envFlags, local: v.local, file: v.file, yes: v.yes });
             return 0;
           default:
             throw new UsageError(`Unknown command "env ${command}".\n\n${TOP_HELP.env}`);
@@ -513,14 +534,17 @@ async function functions(
     });
   }
   const { out, env } = ctx;
-  const config = loadConfig(ctx.cwd, env, { platform: v.platform });
+  const config = loadConfig(ctx.cwd, env, { platform: v.platform, envName: v.env });
   const need = (what: string) => {
     const a = args[0];
     if (!a) throw new UsageError(`Missing ${what}. See: exwave functions --help`);
     return a;
   };
   /** The platform and key for commands that call Exwave (section 3.4). */
-  const remote = () => bindRemote(ctx, config, { platform: v.platform, ...envFlags });
+  const remote = async (changes = false) => {
+    await bindRemote(ctx, config, { platform: v.platform, ...envFlags }, { changes });
+    if (changes && config.bound?.account) sayTarget(ctx, config);
+  };
   switch (command) {
     case "new":
       newFunction(config, need("function name"), out, { platform: v.platform });
@@ -535,7 +559,7 @@ async function functions(
       });
     case "deploy":
       if (v.folder) config.functionsDir = resolve(ctx.cwd, v.folder);
-      await remote();
+      await remote(true);
       await deploy(config, args, env, out, { activate: !v["no-activate"], sourceVersion: v["source-version"], fetchImpl: ctx.fetch });
       return 0;
     case "list":
@@ -549,16 +573,16 @@ async function functions(
       await deployments(config, need("function name"), out);
       return 0;
     case "rollback":
-      await remote();
+      await remote(true);
       await rollback(config, need("function name"), args[1], out);
       return 0;
     case "delete":
-      await remote();
+      await remote(true);
       await remove(config, need("function name"), Boolean(v.yes), out);
       return 0;
     case "secrets": {
       const [sub, ...rest] = args;
-      await remote();
+      await remote(sub !== "list" && sub !== "ls");
       if (sub === "list" || sub === "ls") await secretsList(config, out);
       else if (sub === "set") await secretsSet(config, rest, v["env-file"], out);
       else if (sub === "unset" || sub === "rm") await secretsUnset(config, rest, out);

@@ -44,12 +44,12 @@ server.fleet = "dev"
 
   it("picks the game: flag, EXWAVE_GAME, EXWAVE_PLATFORM, the env's section, then the top level", () => {
     const p = parseProjectFile(`game = "main"\n[envs.dev]\ngame = "dev-game"`);
-    expect(gameFor(p, {}, {})).toBe("main");
-    expect(gameFor(p, {}, {}, "dev")).toBe("dev-game");
-    expect(gameFor(p, {}, {}, "staging")).toBe("main");
-    expect(gameFor(p, { EXWAVE_PLATFORM: "old" }, {}, "dev")).toBe("old");
-    expect(gameFor(p, { EXWAVE_GAME: "env-var", EXWAVE_PLATFORM: "old" }, {})).toBe("env-var");
-    expect(gameFor(p, { EXWAVE_GAME: "env-var" }, { platform: "flag" })).toBe("flag");
+    expect(gameFor(p, {}, {})).toEqual({ game: "main", from: "project" });
+    expect(gameFor(p, {}, {}, "dev")).toEqual({ game: "dev-game", from: "envs" });
+    expect(gameFor(p, {}, {}, "staging")?.game).toBe("main");
+    expect(gameFor(p, { EXWAVE_PLATFORM: "old" }, {}, "dev")).toEqual({ game: "old", from: "variable" });
+    expect(gameFor(p, { EXWAVE_GAME: "env-var", EXWAVE_PLATFORM: "old" }, {})?.game).toBe("env-var");
+    expect(gameFor(p, { EXWAVE_GAME: "env-var" }, { platform: "flag" })).toEqual({ game: "flag", from: "flag" });
   });
 
   it("finds exwave.toml from a sub-folder, and refuses an old exwave.json", () => {

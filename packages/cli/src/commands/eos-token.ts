@@ -19,7 +19,7 @@ platform's EOS settings, or to get a token for testing functions and game server
 
 Flags:
   --id-token <jwt>          The EOS Connect ID token; - reads it from stdin (keeps it out of shell history)
-  --game <slug>             else EXWAVE_GAME, exwave.toml, or the env's game
+  --game <slug>             else EXWAVE_GAME, or exwave.toml
   --json                    print Exwave's JSON answer, with the decoded claims
 
 Calls \${EXWAVE_AUTH_URL:-https://auth-prod.exwave.net}/orbit/v1/platforms/<id>/players/external/eos.

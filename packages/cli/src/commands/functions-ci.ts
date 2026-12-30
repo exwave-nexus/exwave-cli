@@ -17,12 +17,12 @@ import { findWorkflow, openWorkflow, type Workflow, type WorkflowFile, workflowT
 import { type Config, loadConfig, PROJECT_FILE } from "../config.js";
 import { UUID } from "../constants.js";
 import type { Context } from "../context.js";
-import { accounts, forEachAccount } from "../environments.js";
+import { accounts, forEachAccount } from "../accounts.js";
 import { CliError, EXIT, UsageError } from "../errors.js";
 import { git } from "../git.js";
 import type { PlatformSummary } from "../nexus.js";
 import { printJson, table } from "../output.js";
-import { bindRemote, findPlatform } from "../remote.js";
+import { bindRemote } from "../remote.js";
 import { ui } from "../ui/print.js";
 import { listLocalFunctions } from "./bundle.js";
 import { ago } from "./status.js";
@@ -83,9 +83,9 @@ export async function functionsCi(ctx: Context, args: string[], flags: CiFlags):
 async function pickGame(ctx: Context, config: Config, flags: CiFlags): Promise<PlatformSummary> {
   const list = await accounts(ctx);
   if (config.platform) {
-    const { platform, account } = await findPlatform(ctx, config.platform, list);
-    config.platform = platform.id.toLowerCase();
-    if (account) config.apiKey ??= account.key;
+    await bindRemote(ctx, config, flags, { fallback: "production" });
+    const { game, slug, account } = config.bound!;
+    const platform = { ...game, id: config.platform!, slug };
     if (!account || !UUID.test(platform.slug)) return platform;
     // An API key takes a UUID as it is: ask for the name, which the workflow file shows.
     const all = await account.api.platforms().catch(() => []);
@@ -267,7 +267,7 @@ async function setup(ctx: Context, flags: CiFlags): Promise<void> {
 
 async function connect(ctx: Context, flags: CiFlags): Promise<{ config: Config; api: GithubConnectionApi; top: string | undefined; workflow: WorkflowFile | undefined }> {
   const config = loadConfig(ctx.cwd, ctx.env, { platform: flags.platform, envName: flags.env });
-  await bindRemote(ctx, config, flags);
+  await bindRemote(ctx, config, flags, { fallback: "production" });
   const api = new GithubConnectionApi(ctx, config);
   const top = findRepository(ctx.cwd)?.top;
   return { config, api, top, workflow: top ? findWorkflow(top, config.platform!) : undefined };

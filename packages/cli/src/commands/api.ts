@@ -8,7 +8,8 @@ import { CliError, EXIT, UsageError } from "../errors.js";
 import { followLines, formatLine, type LogLine, parseSse } from "../logs.js";
 import { findOperation, matchPath, OPERATIONS, type Operation, type Param } from "../operations.js";
 import { listTable, render } from "../render.js";
-import { bindRemote, findPlatform, organizationAccount } from "../remote.js";
+import { bindRemote, organizationAccount } from "../remote.js";
+import { sayTarget, targetName } from "./target.js";
 import { SPEC_VERSION } from "../generated/operations.js";
 
 /** Flags every API command takes, besides the operation's own. */
@@ -259,21 +260,24 @@ export function commandFor(op: Operation): string {
   return HAND_WRITTEN[op.id]?.replace(/^exwave /, "") ?? `api ${op.id}`;
 }
 
+/** POSTs that only read: they answer a secret or a preview. */
+const READS = new Set(["platforms.postgresql.connection", "platforms.billing.plan_changes.preview"]);
+
+/** The game's own row: its environments, billing, setup and deletion. Never one environment by surprise. */
+const aboutTheGame = (op: Operation) => /^\/v1\/platforms\/\{platform\}(\/(environments|billing|setup|deletion)(\/.*)?)?$/.test(op.path);
+
 /** The client and `{platform}` value for an operation. */
-export async function target(ctx: Context, op: Operation, args: ParsedArgs, pathPlatform?: string): Promise<{ client: ApiClient; platform?: string }> {
+export async function target(ctx: Context, op: Operation, args: ParsedArgs, pathPlatform?: string): Promise<{ client: ApiClient; platform?: string; name?: string }> {
   const flags = { platform: args.common.platform as string | undefined, env: args.common.env as string | undefined, org: args.common.org as string | undefined };
   const needsPlatform = op.pathParams.some((p) => p.name === "platform");
   if (needsPlatform) {
-    const config = loadConfig(ctx.cwd, ctx.env, { platform: pathPlatform ?? flags.platform });
-    if (pathPlatform && !ctx.env.EXWAVE_API_KEY) {
-      const found = await findPlatform(ctx, pathPlatform);
-      config.platform = found.platform.id;
-      config.apiKey = found.account?.key;
-    } else {
-      await bindRemote(ctx, config, flags, undefined);
-    }
+    const changes = op.method !== "GET" && !READS.has(op.id);
+    const config = loadConfig(ctx.cwd, ctx.env, { platform: pathPlatform ?? flags.platform, envName: flags.env });
+    // An address written in the path is exactly that game or environment.
+    await bindRemote(ctx, config, flags, { changes, scope: aboutTheGame(op) ? "game" : undefined, fallback: pathPlatform ? "production" : undefined });
+    if (changes) sayTarget(ctx, config);
     if (!config.apiKey) throw new CliError("No API key. Run exwave login, or set EXWAVE_API_KEY.", EXIT.auth);
-    return { client: new ApiClient(ctx.apiUrl, config.apiKey, ctx.fetch, onUnauthorized(ctx)), platform: config.platform };
+    return { client: new ApiClient(ctx.apiUrl, config.apiKey, ctx.fetch, onUnauthorized(ctx)), platform: config.platform, name: targetName(config) };
   }
   const account = await organizationAccount(ctx, flags);
   return { client: new ApiClient(ctx.apiUrl, account.key, ctx.fetch, onUnauthorized(ctx)) };
@@ -283,9 +287,8 @@ function onUnauthorized(ctx: Context): string {
   return ctx.env.EXWAVE_API_KEY ? "Check EXWAVE_API_KEY." : "Run: exwave login";
 }
 
-async function confirmed(ctx: Context, entry: CommandEntry | undefined, op: Operation, args: ParsedArgs, positionals: string[]): Promise<void> {
-  if (!entry?.confirm || args.common.yes) return;
-  const what = `${op.summary ?? op.id}${positionals.length > 0 ? ` (${positionals.join(", ")})` : ""}`;
+async function confirmed(ctx: Context, op: Operation, positionals: string[], game?: string): Promise<void> {
+  const what = `${op.summary ?? op.id}${positionals.length > 0 ? ` (${positionals.join(", ")})` : ""}${game ? ` in ${game}` : ""}`;
   if (!ctx.prompt) throw new UsageError(`${what}: run again with --yes to confirm.`);
   if (!(await ctx.prompt.confirm(`${what}?`))) throw new CliError("Cancelled.", EXIT.error);
 }
@@ -293,9 +296,11 @@ async function confirmed(ctx: Context, entry: CommandEntry | undefined, op: Oper
 /** Runs one operation with parsed arguments and prints its answer. */
 async function execute(ctx: Context, op: Operation, args: ParsedArgs, path: Record<string, string>, entry?: CommandEntry, pathPlatform?: string): Promise<number> {
   const names = positionalParams(op);
-  await confirmed(ctx, entry, op, args, names.map((n) => path[n]!));
+  const asks = entry?.confirm && !args.common.yes;
+  if (asks && !ctx.prompt) await confirmed(ctx, op, names.map((n) => path[n]!));
   const { body, contentType } = buildBody(ctx, op, args);
-  const { client, platform } = await target(ctx, op, args, pathPlatform);
+  const { client, platform, name } = await target(ctx, op, args, pathPlatform);
+  if (asks) await confirmed(ctx, op, names.map((n) => path[n]!), name);
   if (platform) path.platform = platform;
   const query: Record<string, string | string[]> = { ...args.query };
   for (const pair of (args.common.query as string[] | undefined) ?? []) {
@@ -504,7 +509,7 @@ export function commandHelp(op: Operation, entry: CommandEntry): string {
   lines.push(
     "",
     "Common flags:",
-    ...(op.pathParams.some((p) => p.name === "platform") ? ["  --game <slug>            else EXWAVE_GAME, exwave.toml, or the env's game"] : ["  --org <slug>             the organization, when you are logged in to several"]),
+    ...(op.pathParams.some((p) => p.name === "platform") ? ["  --game <slug>            else EXWAVE_GAME, or exwave.toml", "  --env <name>             the environment, such as dev"] : ["  --org <slug>             the organization, when you are logged in to several"]),
     "  --json                   print the API's JSON answer",
     ...(op.list ? ["  --all                    follow next_cursor and print every item"] : []),
     ...(entry.confirm ? ["  --yes                    confirm without asking"] : []),

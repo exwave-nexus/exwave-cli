@@ -2,137 +2,149 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
 import { relative, resolve } from "node:path";
+import { type Config, loadConfig, PROJECT_FILE } from "../config.js";
 import type { Context } from "../context.js";
-import {
-  choose,
-  envLabel,
-  type ListedEnvironment,
-  listEnvironments,
-  matchEnvironments,
-  requestedEnvironment,
-  requireAccounts,
-  resolveEnvironment,
-  selectEnvironment,
-} from "../environments.js";
-import { CliError } from "../errors.js";
-import { checkLocalReferences } from "../local-check.js";
-import { describeUnusable, type ResolvedVariable } from "../nexus.js";
-import { table } from "../output.js";
-import { clearProjectEnv, writeProjectEnv } from "../project.js";
+import { environmentNamed, pickEnvironment, PRODUCTION } from "../environments.js";
+import { CliError, EXIT, UsageError } from "../errors.js";
+import type { GameEnvironment } from "../nexus.js";
+import { printJson, table } from "../output.js";
+import { clearProjectEnv, readProjectEnv, writeProjectEnv } from "../project.js";
+import { bindRemote } from "../remote.js";
+import { runValues, type Variable } from "../run-values.js";
+import { ui } from "../ui/print.js";
 import { parseDotenv } from "../validate.js";
+import { targetName, type TaskFlags } from "./target.js";
 
-export interface EnvFlags {
-  env?: string;
-  org?: string;
+/** The game itself, for commands about its environments. */
+async function gameOf(ctx: Context, flags: TaskFlags): Promise<Config> {
+  // Not --env: these commands name the environment themselves.
+  const config = loadConfig(ctx.cwd, { ...ctx.env, EXWAVE_ENV: undefined }, { platform: flags.platform });
+  if (config.gameFrom === "envs") Object.assign(config, { platform: config.project?.game, game: config.project?.game, gameFrom: "project" });
+  await bindRemote(ctx, config, flags, { scope: "game" });
+  if (!config.bound?.account) throw new CliError("You are not logged in. Run exwave login, or set EXWAVE_API_KEY.", EXIT.auth);
+  return config;
 }
 
-function defaults(e: ListedEnvironment): string {
-  return [e.isUserDefault ? "mine" : "", e.isOrgDefault ? "org" : ""].filter(Boolean).join(", ");
-}
+const environmentsOf = (config: Config) => config.bound!.account!.api.environments(config.platform!);
 
-/** `exwave env list`: usable and unusable envs, the defaults, and the one this project uses. */
-export async function envList(ctx: Context, flags: EnvFlags): Promise<void> {
-  const list = await requireAccounts(ctx);
-  let envs = await listEnvironments(ctx, list);
-  if (flags.org) envs = envs.filter((e) => e.org.slug === flags.org || e.org.id === flags.org);
+/** `exwave env list`: the game's environments, and the one this folder uses. */
+export async function envList(ctx: Context, flags: TaskFlags): Promise<void> {
+  const config = await gameOf(ctx, flags);
+  const envs = await environmentsOf(config);
+  const others = envs.filter((e) => !e.isProduction);
+  const named = ctx.env.EXWAVE_ENV || config.choice?.name;
+  const used = named ?? (others.length === 1 && !ctx.env.CI ? others[0]!.name : others.length === 0 ? PRODUCTION : undefined);
   if (ctx.out.json) {
-    ctx.out.out(JSON.stringify({ data: envs.map(({ account, ...e }) => e) }, null, 2));
-    return;
+    return printJson(ctx.out, { data: envs.map((e) => ({ name: e.name, id: e.platformId, slug: e.slug, state: e.state, created_at: e.createdAt, used_here: e.name === used })) });
   }
-  if (envs.length === 0) {
-    ctx.out.out("No environments yet. Create one in Nexus, on your organization's Environments page.");
-    return;
-  }
-  const request = requestedEnvironment(ctx, { org: flags.org });
-  const match = matchEnvironments(envs, request);
-  const current = match.candidates.length === 1 ? match.candidates[0] : undefined;
-  const rows = [...envs]
-    .sort((a, b) => a.org.slug.localeCompare(b.org.slug) || a.owner.localeCompare(b.owner) || a.name.localeCompare(b.name))
-    .map((e) => [
-      e === current ? "*" : "",
-      e.name,
-      e.org.slug,
-      e.owner === "user" ? "personal" : "org",
-      defaults(e),
-      e.usable ? "usable" : `not usable: ${describeUnusable(e.unusableReason)}`,
-    ]);
-  ctx.out.out(table([["", "NAME", "ORGANIZATION", "OWNER", "DEFAULT", "STATUS"], ...rows]).join("\n"));
-  if (current) {
-    ctx.out.err(`* used here (${request.source === "default" ? "default" : `from ${request.source}`}).`);
-  }
+  ctx.out.out(table([["", "NAME", "SLUG", "CREATED", ""], ...envs.map((e) => [e.name === used ? "*" : "", e.name, e.slug, e.createdAt.slice(0, 10), e.state === "deleting" ? "being deleted" : ""])]).join("\n"));
+  if (used) ctx.out.err(`* used here${ctx.env.EXWAVE_ENV ? " (from EXWAVE_ENV)" : config.choice ? " (from exwave use)" : ""}.`);
+  else ctx.out.err("None is chosen here: the next command asks. Choose one with: exwave use <name>");
+  if (others.length === 0) ctx.out.err("Create one, such as dev, with: exwave env create dev");
 }
 
-/** `exwave env show [name]`: the references, without values. */
-export async function envShow(ctx: Context, name: string | undefined, flags: EnvFlags): Promise<void> {
-  const e = (await selectEnvironment(ctx, { ...flags, env: name ?? flags.env }, { allowUnusable: true }))!;
-  if (ctx.out.json) {
-    const { account, ...rest } = e;
-    ctx.out.out(JSON.stringify(rest, null, 2));
-    return;
-  }
-  ctx.out.out(`${e.name}: ${e.owner === "user" ? "personal" : "org"} env of ${e.org.slug}${defaults(e) ? ` (default: ${defaults(e)})` : ""}`);
-  if (e.description) ctx.out.out(e.description);
-  if (!e.usable) ctx.out.out(`Not usable by you: ${describeUnusable(e.unusableReason)}`);
-  if (e.references.length === 0) {
-    ctx.out.out("No references.");
-    return;
-  }
-  ctx.out.out(
-    table([
-      ["VARIABLE", "KIND", "PLATFORM", "TARGET", "ROLE"],
-      ...e.references.map((r) => [
-        r.variableName,
-        r.kind,
-        r.platform.slug,
-        r.target === "local" ? `local:${r.localPort ?? (r.kind === "publishable_key" ? 4010 : 9000)}` : "exwave",
-        r.postgresqlRole ?? "",
-      ]),
-    ]).join("\n"),
-  );
+/** `exwave env create <name>`. */
+export async function envCreate(ctx: Context, name: string | undefined, flags: TaskFlags): Promise<void> {
+  if (!name) throw new UsageError("Name the environment: exwave env create dev");
+  const config = await gameOf(ctx, flags);
+  const env = await config.bound!.account!.api.createEnvironment(config.platform!, name);
+  if (ctx.out.json) return printJson(ctx.out, { name: env.name, id: env.platformId, slug: env.slug, state: env.state, created_at: env.createdAt });
+  const u = ui(ctx.out);
+  u.ok(`Created ${env.name} in ${config.game}. It starts empty.`);
+  u.line(`Use it in this folder: ${u.c.code(`exwave use ${env.name}`)}`);
 }
 
-/** `exwave use [name] [--clear]`: picks this project's env, in `.exwave/env.json`. */
-export async function use(ctx: Context, name: string | undefined, flags: EnvFlags & { clear?: boolean }): Promise<void> {
+/** How long `env delete` waits for game servers to stop. */
+const DELETE_TRIES = 120;
+
+/** `exwave env delete <name>`. */
+export async function envDelete(ctx: Context, name: string | undefined, flags: TaskFlags & { yes?: boolean }): Promise<void> {
+  if (!name) throw new UsageError("Name the environment: exwave env delete <name>");
+  const config = await gameOf(ctx, flags);
+  const { api } = config.bound!.account!;
+  const envs = await environmentsOf(config);
+  // One that is being deleted already: go on with it, without asking again.
+  const going = envs.some((e) => e.name === name && e.state === "deleting");
+  if (!going) environmentNamed(envs, name, config.game!);
+  if (name === PRODUCTION) throw new UsageError(`production is ${config.game} itself. To delete the whole game, use Nexus.`);
+  if (!going && !flags.yes) {
+    const what = `This deletes ${name} of ${config.game} with its game servers, database, functions, files and players. It cannot be undone.`;
+    if (!ctx.prompt) throw new UsageError(`${what} Pass --yes to confirm.`);
+    if (!(await ctx.prompt.confirm(`${what} Delete it?`, false))) throw new CliError("Cancelled: nothing was deleted.");
+  }
+  const u = ui(ctx.out);
+  let deleted = await api.deleteEnvironment(config.platform!, name);
+  if (!deleted) {
+    const spin = u.spinner(`Waiting for ${name}'s game servers to stop`);
+    try {
+      for (let i = 0; i < DELETE_TRIES && !deleted; i++) {
+        await ctx.sleep(5000);
+        deleted = await api.deleteEnvironment(config.platform!, name).catch((e: unknown) => {
+          if (e instanceof CliError && e.apiError?.code === "environment_not_found") return true;
+          throw e;
+        });
+      }
+    } finally {
+      spin.stop();
+    }
+  }
+  if (!deleted) throw new CliError(`${name} is still being deleted: its game servers are stopping. Run this again later to finish.`, EXIT.unavailable);
+  if (readProjectEnv(ctx.cwd)?.value.environment === name && config.gameFrom === "project") clearProjectEnv(ctx.cwd);
+  if (ctx.out.json) printJson(ctx.out, { name, state: "deleted" });
+  else u.ok(`Deleted ${name} of ${config.game}`);
+}
+
+/** `exwave use [name] [--clear]`: the environment this folder uses, kept in `.exwave/env.json`. */
+export async function use(ctx: Context, name: string | undefined, flags: TaskFlags & { clear?: boolean }): Promise<void> {
   if (flags.clear) {
     const path = clearProjectEnv(ctx.cwd);
-    ctx.out.out(path ? `Removed ${relative(ctx.cwd, path) || path}. This project uses the default env again.` : "This project had no env set.");
+    ctx.out.out(path ? `Removed ${relative(ctx.cwd, path) || path}. This folder has no chosen environment any more.` : "This folder had no chosen environment.");
     return;
   }
-  let chosen: ListedEnvironment;
-  if (name) {
-    chosen = (await selectEnvironment(ctx, { env: name, org: flags.org }))!;
-  } else {
-    if (!ctx.prompt) throw new CliError("Name the env: exwave use <name>. See exwave env list.");
-    const list = await requireAccounts(ctx);
-    let envs = (await listEnvironments(ctx, list)).filter((e) => e.usable);
-    if (flags.org) envs = envs.filter((e) => e.org.slug === flags.org || e.org.id === flags.org);
-    // Hide an org env shadowed by a personal env with the same name.
-    envs = envs.filter((e) => e.owner === "user" || !envs.some((p) => p.owner === "user" && p.name === e.name && p.org.id === e.org.id));
-    if (envs.length === 0) throw new CliError("You have no usable environments. Create one in Nexus.");
-    chosen = await choose(ctx, envs, envLabel, "Which env should this project use", "");
+  if (flags.env) throw new UsageError(`Name the environment without --env: exwave use ${flags.env}`);
+  if (!name && !ctx.prompt) throw new UsageError("Name the environment: exwave use <name>. exwave env list shows them.");
+  const config = await gameOf(ctx, flags);
+  let chosen = name;
+  // exwave.toml can say that another game stands for this name.
+  if (!name || !config.project?.envs?.[name]?.game) {
+    const envs = await environmentsOf(config);
+    chosen = (name ? environmentNamed(envs, name, config.game!) : await pickEnvironment(ctx, envs.filter((e: GameEnvironment) => e.state === "active"))).name;
   }
-  const path = writeProjectEnv(ctx.cwd, { organization: chosen.org.slug, environment: chosen.name });
-  ctx.out.out(`This project now uses env ${chosen.name} of ${chosen.org.slug} (saved in ${relative(ctx.cwd, path) || path}).`);
+  const organization = (await config.bound!.account!.organization()).slug;
+  const path = writeProjectEnv(ctx.cwd, { organization, environment: chosen! });
+  ctx.out.out(`This folder uses ${chosen} of ${config.game} (saved in ${relative(ctx.cwd, path) || path}, which Git ignores).`);
 }
 
-async function resolveWithChecks(ctx: Context, flags: EnvFlags, command: string) {
-  const env = (await selectEnvironment(ctx, flags))!;
-  const resolved = await resolveEnvironment(ctx, env, command);
-  for (const w of await checkLocalReferences(ctx.fetch, resolved.variables, env.name)) ctx.out.err(`Warning: ${w}`);
-  return { env, resolved };
+export interface RunFlags extends TaskFlags {
+  /** Sign-in and functions from `exwave auth serve` and `exwave functions serve` on this computer. */
+  local?: boolean;
+}
+
+/** The variables `[run]` names, with the chosen environment's values. */
+async function resolveRun(ctx: Context, flags: RunFlags): Promise<{ config: Config; variables: Variable[] }> {
+  const config = loadConfig(ctx.cwd, ctx.env, { platform: flags.platform, envName: flags.env });
+  const run = config.project?.run;
+  if (!run || Object.keys(run).length === 0) {
+    throw new CliError(
+      `${config.project ? `${PROJECT_FILE} has no [run] section` : `No ${PROJECT_FILE} here (run exwave init)`}. It names the variables your app reads. For example:\n\n[run]\nEXWAVE_PUBLISHABLE_KEY = "publishable_key"\nEXWAVE_FUNCTIONS_URL = "functions_url"\nDATABASE_URL = "database_url"`,
+      EXIT.usage,
+    );
+  }
+  await bindRemote(ctx, config, flags);
+  return { config, variables: await runValues(ctx, config, run, Boolean(flags.local)) };
 }
 
 /** The command's environment: the shell's, with the env's variables on top. */
 export function mergeEnvironment(
   inherited: NodeJS.ProcessEnv,
-  variables: ResolvedVariable[],
-  envName: string,
+  variables: Variable[],
+  from: string,
 ): { env: NodeJS.ProcessEnv; warnings: string[] } {
   const env: NodeJS.ProcessEnv = { ...inherited };
   const warnings: string[] = [];
   for (const v of variables) {
     const old = inherited[v.name];
-    if (old !== undefined && old !== v.value) warnings.push(`${v.name} from env ${envName} replaces the value set in your shell.`);
+    if (old !== undefined && old !== v.value) warnings.push(`${v.name} from ${from} replaces the value set in your shell.`);
     env[v.name] = v.value;
   }
   return { env, warnings };
@@ -162,11 +174,12 @@ export function runChild(command: string[], env: NodeJS.ProcessEnv, cwd: string)
   });
 }
 
-/** `exwave run [--env name] -- <cmd>`. */
-export async function runWithEnv(ctx: Context, command: string[], flags: EnvFlags): Promise<number> {
-  if (command.length === 0) throw new CliError("Nothing to run. Usage: exwave run [--env <name>] -- <command> [args…]");
-  const { env, resolved } = await resolveWithChecks(ctx, flags, "run");
-  const merged = mergeEnvironment(ctx.env, resolved.variables, env.name);
+/** `exwave run [--env name] [--local] -- <cmd>`. */
+export async function runWithEnv(ctx: Context, command: string[], flags: RunFlags): Promise<number> {
+  if (command.length === 0) throw new CliError("Nothing to run. Usage: exwave run [--env <name>] [--local] -- <command> [args…]", EXIT.usage);
+  const { config, variables } = await resolveRun(ctx, flags);
+  ui(ctx.out).info(`Running with ${targetName(config)}${flags.local ? ", local sign-in and functions" : ""}`);
+  const merged = mergeEnvironment(ctx.env, variables, targetName(config));
   for (const w of merged.warnings) ctx.out.err(`Warning: ${w}`);
   return runChild(command, merged.env, ctx.cwd);
 }
@@ -209,18 +222,19 @@ export function mergeDotenv(
   return { text: lines.length ? `${lines.join("\n")}\n` : "", added, changed };
 }
 
-/** `exwave env write [--env name] [--file .env] [--yes]`. */
-export async function envWrite(ctx: Context, flags: EnvFlags & { file?: string; yes?: boolean }): Promise<void> {
+/** `exwave env write [--env name] [--local] [--file .env] [--yes]`. */
+export async function envWrite(ctx: Context, flags: RunFlags & { file?: string; yes?: boolean }): Promise<void> {
   const path = resolve(ctx.cwd, flags.file ?? ".env");
   const shown = relative(ctx.cwd, path) || path;
-  const { env, resolved } = await resolveWithChecks(ctx, flags, "env write");
+  const { config, variables } = await resolveRun(ctx, flags);
+  const from = targetName(config);
   const before = existsSync(path) ? readFileSync(path, "utf8") : "";
-  const merged = mergeDotenv(before, resolved.variables);
+  const merged = mergeDotenv(before, variables);
   if (merged.added.length + merged.changed.length === 0) {
-    ctx.out.out(`${shown} already has env ${env.name}'s ${resolved.variables.length} variable(s).`);
+    ctx.out.out(`${shown} already has the ${variables.length} variable(s) of ${from}.`);
     return;
   }
-  ctx.out.err(`Env ${env.name} would change ${shown}:`);
+  ctx.out.err(`${from} would change ${shown}:`);
   for (const n of merged.added) ctx.out.err(`  + ${n}`);
   for (const n of merged.changed) ctx.out.err(`  ~ ${n}`);
   if (!flags.yes) {
@@ -230,4 +244,3 @@ export async function envWrite(ctx: Context, flags: EnvFlags & { file?: string; 
   writeFileSync(path, merged.text, existsSync(path) ? undefined : { mode: 0o600 });
   ctx.out.out(`Wrote ${merged.added.length + merged.changed.length} variable(s) to ${shown}. Keep it out of git if it holds a PostgreSQL URL.`);
 }
-

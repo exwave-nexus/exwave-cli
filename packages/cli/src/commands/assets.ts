@@ -14,6 +14,7 @@ import { type Config, loadConfig, PROJECT_FILE } from "../config.js";
 import type { Context } from "../context.js";
 import { CliError, EXIT, UsageError } from "../errors.js";
 import { printJson, table } from "../output.js";
+import { assertAssetsEnvironment } from "../environments.js";
 import { bindRemote } from "../remote.js";
 import { ui } from "../ui/print.js";
 import { targetName, type TaskFlags } from "./target.js";
@@ -89,7 +90,8 @@ const total = (files: { size: number }[]) => files.reduce((sum, f) => sum + f.si
 
 async function openStore(ctx: Context, config: Config, flags: AssetsFlags): Promise<AssetStore> {
   // The routes take the game's slug, so a key from outside needs no lookup, which it may not be allowed.
-  if (!ctx.env.EXWAVE_API_KEY || !config.platform) await bindRemote(ctx, config, flags);
+  await bindRemote(ctx, config, flags, { asWritten: Boolean(ctx.env.EXWAVE_API_KEY) });
+  assertAssetsEnvironment(config);
   if (!config.apiKey) throw new CliError("No API key. Run exwave login, or set EXWAVE_API_KEY.", EXIT.auth);
   const client = new ApiClient(ctx.apiUrl, config.apiKey, ctx.fetch, ctx.env.EXWAVE_API_KEY ? "Check EXWAVE_API_KEY." : "Run: exwave login");
   return new AssetStore(client, config.platform!, ctx.fetch, ctx.sleep);

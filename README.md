@@ -9,7 +9,7 @@ calling player already verified).
 | Path | Published as | What it is |
 | --- | --- | --- |
 | `packages/functions` | `@exwave-nexus/functions` | `defineFunction`, `ctx` (`player`, `log`, `env`, ids), `json`, `HttpError`, and `database()` from `@exwave-nexus/functions/db` |
-| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | Task commands (`exwave init / status / deploy / logs / db`, `exwave assets add / tag / push / pull / merge / ls`, `exwave server init / build / deploy`), `exwave login / logout / whoami`, `exwave env list / show / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs / ci`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `env`, `org`, `me`) |
+| `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | Task commands (`exwave init / status / deploy / logs / db`, `exwave assets add / tag / push / pull / merge / ls`, `exwave server init / build / deploy`), `exwave login / logout / whoami`, `exwave env list / create / delete / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs / ci`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `org`, `me`) |
 | `templates/starter` | bundled in the CLI | What `exwave functions new` creates in an empty folder |
 
 ## Install
@@ -83,12 +83,13 @@ build = "Builds/Server"      # where your engine puts the Linux server build
 dockerfile = "Server.Dockerfile"
 fleet = "main"               # default: main
 
-[envs.dev]                   # optional: another game for one env (exwave use dev)
-game = "hollow-reach-dev"
+[run]                        # the variables your app reads, for exwave run
+EXWAVE_PUBLISHABLE_KEY = "publishable_key"
+EXWAVE_FUNCTIONS_URL = "functions_url"
+DATABASE_URL = "database_url"
 ```
 
-The game comes from `--game`, then `EXWAVE_GAME`, then the current env's `[envs.<name>]`
-section, then `game`. Unknown keys are an error that names them. When something is
+The game comes from `--game`, then `EXWAVE_GAME`, then `game`. Unknown keys are an error that names them. When something is
 missing the CLI asks for it in a terminal; with `--json`, `--no-input`, `CI` set or no
 terminal it never asks, and fails with the flag to pass instead.
 
@@ -189,18 +190,18 @@ has a 3 s wall-clock limit and 128 MiB of memory.
 
 ## Log in and use an environment
 
-An environment is a named list of references to Exwave resources (publishable key,
-functions URL, PostgreSQL URL), managed in Nexus. The CLI asks Nexus for the values.
+An environment is a separate copy of a game's services, such as `dev`, with its own database,
+functions, game servers and players. It starts empty and shares the game's plan. Every game has
+`production`, which is the game itself.
 
 ```sh
 exwave login                          # browser approval, once per machine (--no-browser prints the URL)
 exwave whoami                         # you, and your organizations with roles
-exwave env list                       # usable or not, defaults, and the one this project uses
-exwave env show dev                   # references, no values
-exwave use dev                        # this project uses "dev" (.exwave/env.json)
-exwave run -- npm run dev             # the command gets the env's variables
-exwave run --env staging -- ./game
-exwave env write --env production --file .env.production   # for Render, Vercel and other tools
+exwave env create dev                 # an empty environment
+exwave env list                       # the game's environments, and the one this folder uses
+exwave use dev                        # this folder uses dev (.exwave/env.json)
+exwave deploy functions --env production   # one command somewhere else
+exwave env delete dev                 # deletes it with everything in it; asks first
 exwave logout                         # revokes this machine's keys
 ```
 
@@ -209,61 +210,83 @@ exwave logout                         # revokes this machine's keys
   keychain; without one (headless Linux) to `~/.config/exwave/credentials.json`
   (mode 0600), with a warning. They expire after 90 days: run `exwave login` again,
   also after joining a new organization.
-- Which env: `--env <name>`, then `EXWAVE_ENV`, then `.exwave/env.json` (written by
-  `exwave use`), then your personal default, then the org default. A name finds your
-  personal env first, then the org env. When several organizations match, the CLI
-  asks, or fails with the candidates when it cannot ask (CI); `--org <slug>` settles it.
+- Which environment: `--env <name>`, then `EXWAVE_ENV`, then `exwave use`. When none is chosen:
+
+  | The game has | On your computer | On a build machine (`CI` is set) |
+  | --- | --- | --- |
+  | production only | production | production |
+  | one other environment | that one | stops, and asks for `--env` |
+  | several others | asks once, and remembers | stops, and asks for `--env` |
+
+  A name the game doesn't have is an error. Commands that change something first print the game
+  and the environment.
+- An API key without `platform: read` can't see the environments. With none chosen, the command
+  goes to production, and says so before a change.
+- Commands about the whole game (`exwave api billing …`, `exwave api platforms delete`) always
+  use the game, and refuse `--env dev`.
+- Assets are only in production for now: `exwave deploy` stops before it deploys anything when
+  assets are part of a deploy to another environment.
 - `.exwave/` sits next to `exwave.toml` (or in the folder where you ran `exwave use`),
   is found from sub-folders, and holds a `.gitignore` with `*`, so it never shows up
   in git and your own `.gitignore` is not touched. It never holds secrets.
+- `[envs.dev] game = "other-game"` in `exwave.toml` makes `dev` stand for another game.
+
+## Run your app
+
+`[run]` in `exwave.toml` names the variables your app reads. The environment gives the values:
+`publishable_key`, `functions_url` and `database_url` (the `app` role of its database).
+
+```sh
+exwave run -- npm run dev                                  # with this folder's environment
+exwave run --env staging -- ./game
+exwave env write --env production --file .env.production   # for Render, Vercel and other tools
+```
+
 - `exwave run` replaces variables your shell already sets, with a one-line warning
   each, passes the command's exit code through and forwards Ctrl-C.
 - `exwave env write` merges into the file (other lines are kept), lists what it would
   add or change and asks first. `--yes` skips the question; without a terminal and
   without `--yes` it fails.
-- CI: set `EXWAVE_API_KEY` (an organization API key with `environments: read`, plus
-  `platform: read` and `postgresql: read` or `write` for the references). It takes
-  precedence over `exwave login` and sees org envs only.
+- CI: set `EXWAVE_API_KEY` (an organization API key with `platform: read`, plus `postgresql: write`
+  for a database URL). It takes precedence over `exwave login`.
 
 ## Local development
 
-The CLI never starts a server on its own. An env can point auth at the local mock and
-functions at the local `serve`; `run`, `env write` and `functions serve` then check
-them (500 ms) and warn when they do not answer, or serve another platform.
+The CLI never starts a server on its own. `--local` gives your app the addresses of the sign-in and
+functions servers on this computer; the database stays the environment's. The CLI checks that both
+servers answer (500 ms) and warns when they do not, or serve another environment.
 
 ```sh
-exwave auth serve                     # terminal 1: auth mock for the env's platform (port from the env, else 4010)
-exwave functions serve                # terminal 2: functions for the env's platform (port from the env, else 9000)
-exwave run -- npm run dev             # terminal 3
+exwave auth serve                     # terminal 1: sign-in with test players, port 4010
+exwave functions serve                # terminal 2: your functions, port 9000
+exwave run --local -- npm run dev     # terminal 3
 ```
 
-`exwave auth serve [--port] [--game <slug>]` runs `@exwave-nexus/auth-mock`
-with the platform of the env's local publishable key reference (the real platform ID,
-so tokens, headers and logs match production) and prints its publishable key.
+`exwave auth serve [--port] [--env <name>]` runs `@exwave-nexus/auth-mock` with the ID of the
+chosen environment, so tokens, headers and logs match, and prints its publishable key.
 
 ## Everything in Nexus
 
 Every operation of the [developer API](https://www.exwave.net/docs/api/) has a command
 under `exwave api`. Commands are grouped by service, then by resource, then the action.
-The hand-written commands (`login`, `use`, `run`, `env list|show|write`, `auth serve`
+The hand-written commands (`login`, `use`, `run`, `env …`, `auth serve`
 and `functions …`) stay at the top level.
 
 | Service | Groups |
 | --- | --- |
-| `exwave api platforms` | list, create, setup, services, deletion, delete |
+| `exwave api platforms` | list, create, setup, services, connection, deletion, delete, `environments` |
 | `exwave api auth` | `settings`, `emails`, `branding` (`logo`), `players`, `groups` (`members`), `providers` (`eos`, `steam`, `meta`), `tokens` (`eos`, `steam`, `meta`) |
 | `exwave api postgres` | list, get, create, delete, url, connect, collections, migrations, `objects` (`fields`), `mongodb` (on, off) |
 | `exwave api functions` | get, update, overview |
 | `exwave api logs` | query, tail, usage, `labels`, `settings`, `push` |
 | `exwave api assets` | `versions`, `history`, `deployments`, `game-files`, `storage`, usage; `files`, `uploads` and `rules` are deprecated |
 | `exwave api player-files` | cloud saves: `folders`, `uploads`, the files of a player, usage |
-| `exwave api game-servers` | `fleets` (`rollouts`), `instances`, `images`, `shards` |
+| `exwave api game-servers` | `fleets` (`rollouts`), `instances`, `variables`, `variable-sheets`, `images`, `shards` |
 | `exwave api byos` | `servers`, `enrollments`, `ssh-enrollments`, runtime, update-window |
 | `exwave api exports` | list, create, get, cancel |
 | `exwave api billing` | get, credits, `invoices`, `plan`, `overage-cap`, portal, setup |
-| `exwave api env` | get, create, update, delete, resolve |
-| `exwave api org` | `business-details`, `cli-logins`, `default-env`, deletion, delete |
-| `exwave api me` | get, `cli-logins`, `default-env` |
+| `exwave api org` | `business-details`, `cli-logins`, deletion, delete |
+| `exwave api me` | get, `cli-logins` |
 
 All of them go to `https://api.exwave.net` (`EXWAVE_API_URL` to override) with your
 `exwave login` key or `EXWAVE_API_KEY`. `--help` works at every level.
@@ -286,8 +309,8 @@ exwave api list                                 # every operation and its comman
 ```
 
 - A command is its words, then the operation's path parameters as arguments. The
-  game comes from `--game`, `EXWAVE_GAME`, `exwave.toml` or the env, as for
-  Functions; calls that name no platform (`platforms list`, `org`, `env`, `me`) take
+  game comes from `--game`, `EXWAVE_GAME` or `exwave.toml`, and its environment is chosen as
+  for other commands; calls that name no platform (`platforms list`, `org`, `me`) take
   `--org` when you are logged in to several organizations.
 - Query parameters and the JSON body's top-level fields are flags (`--oci-image-id`,
   `--compute-units 2`, `--ports '[…]'`; values are converted by the field's type). For
@@ -401,7 +424,7 @@ exwave api auth tokens meta --app-id <app_id> --user-id <user_id> --nonce <proof
 | --- | --- |
 | 0 | Success |
 | 1 | Another error |
-| 2 | Usage: unknown command or flag, missing argument, ambiguous org or env |
+| 2 | Usage: unknown command or flag, missing argument, ambiguous organization or environment |
 | 3 | Not signed in, or the key was refused (401) |
 | 4 | Permission denied (403) |
 | 5 | Not found (404) |
@@ -443,7 +466,7 @@ limit, or when `package.json` does not list a package, `deploy` builds the funct
 `package.json`, as `serve` does.
 
 The game comes from `--game`, `EXWAVE_GAME`, `game` in `exwave.toml`
-(optional; a slug or UUID), then the selected env's functions URL references. The key
+(optional; a slug or UUID). The key
 comes from `EXWAVE_API_KEY` (functions: write, logs: read), then your `exwave login`
 key for the platform's organization.
 
@@ -452,15 +475,14 @@ worker that mirrors the production headers and limits:
 
 - `/<platform id>/<function>` as in production, and `/<function>`.
 - `GET /_exwave/health` answers `{ "platformId": "…" }`.
-- Player tokens are **verified** with the JWKS of the env's auth: the local mock
+- Player tokens are **verified** with the JWKS of the local mock when it serves this environment
   (reached from the container through `host.docker.internal`; on Linux the CLI adds
   `--add-host host.docker.internal:host-gateway` and `exwave auth serve` also listens on
-  the Docker bridge) or `https://auth-prod.exwave.net`. Without an env, the mock on
-  port 4010 is used when it serves the platform. Keys are refetched when the mock
+  the Docker bridge) else of `https://auth-prod.exwave.net`. Keys are refetched when the mock
   restarts. No token is an anonymous call; a bad token answers 401, as in production.
   `--player <id>` fakes a player for calls without a token (never verified).
-- `EXWAVE_PLATFORM_ID` is the env's platform, and `EXWAVE_DATABASE_URL` the env's
-  PostgreSQL reference for it (the `app` role when there are several). `.env.local`
+- `EXWAVE_PLATFORM_ID` is the environment's ID, and `EXWAVE_DATABASE_URL` its database (the
+  `app` role) when `[run]` has a `database_url`. `.env.local`
   still provides function secrets and can set `EXWAVE_DATABASE_URL` itself.
 
 ### Deploy on every push to GitHub

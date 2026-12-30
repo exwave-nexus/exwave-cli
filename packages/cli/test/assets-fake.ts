@@ -95,6 +95,11 @@ export class FakeAssets {
     if (ref === "latest") return [...this.versions].reverse().find((v) => !v.on_branch);
     return this.versions.find((v) => String(v.number) === ref || v.name === ref);
   }
+  /** Does version `v` build on `x`, or was `x` merged into it? */
+  private contains(v: number, x: number): boolean {
+    const { based_on, merged } = this.versions[v - 1] ?? {};
+    return v === x || [based_on, merged].some((below) => below != null && this.contains(below, x));
+  }
   /** The list after a push's changes, or the files that somebody else changed too. */
   private apply(body: any): { base: FakeVersion | undefined; files: AssetFile[]; conflicts: object[] } {
     // From a commit: what is live, and what the commit changed since the last one, as if it was merged.
@@ -115,18 +120,22 @@ export class FakeAssets {
       } else if (f) list.set(path, f);
       else list.delete(path);
     };
-    if (body.merge_since !== undefined) {
-      // Takes back what changed since: only where the newest version still has it.
-      const [then, there] = [body.merge_since, body.merge].map((v) => new Map(this.find(String(v))!.files.map((f) => [f.path, f])));
-      for (const path of new Set([...then!.keys(), ...there!.keys()])) {
-        const [a, b] = [then!.get(path), there!.get(path)];
-        if (a?.sha256 === b?.sha256 || list.get(path)?.sha256 !== a?.sha256) continue;
-        if (b) list.set(path, b);
+    // Takes back what the project gave up in Git, where it is still the same.
+    const has = (v: number, x: number) => this.contains(v, x);
+    const { version, steps = [] } = (body.lock_history ?? {}) as { version?: number; steps?: { from: number; to: number }[] };
+    for (const { from, to } of steps) {
+      if (!this.versions[from - 1] || !this.versions[to - 1] || has(to, from) || (version !== undefined && has(version, from))) continue;
+      const [a, b] = [from, to].map((v) => new Map(this.versions[v - 1]!.files.map((f) => [f.path, f])));
+      for (const path of new Set([...a!.keys(), ...b!.keys()])) {
+        const [f, back] = [a!.get(path), b!.get(path)];
+        if (back?.sha256 === f?.sha256 || list.get(path)?.sha256 !== f?.sha256) continue;
+        if (back) list.set(path, back);
         else list.delete(path);
-        const mine = [...(body.files ?? []), ...(body.removed ?? [])].find((f: { path: string }) => f.path === path);
-        if (mine?.was !== undefined && mine.was === (a?.sha256 ?? null)) mine.was = b?.sha256 ?? null;
+        const mine = [...(body.files ?? []), ...(body.removed ?? [])].find((x: { path: string }) => x.path === path);
+        if (mine?.was !== undefined && mine.was === (f?.sha256 ?? null)) mine.was = back?.sha256 ?? null;
       }
-    } else if (body.merge !== undefined) {
+    }
+    if (body.merge !== undefined && !(base && has(base.number, Number(body.merge)))) {
       const from = this.find(String(body.merge))!;
       // Where the branch left: the last version of its line that is also below the base.
       const line = (v: FakeVersion | undefined): number[] => (v ? [v.number, ...line(this.find(String(v.based_on)))] : []);
@@ -243,13 +252,12 @@ export class FakeAssets {
     if (path === "/contents/downloads") {
       return Response.json({ data: body.sha256.map((s: string) => (this.contents.has(s) ? { sha256: s, size: 1, url: `https://storage.test/${s}`, expires_at: "" } : { sha256: s, error: { code: "not_found" } })) });
     }
-    if (body?.merge_since !== undefined && (!this.find(String(body.merge)) || !this.find(String(body.merge_since)))) return this.error(404, "version_not_found");
     if (path === "/versions" && method === "POST") {
       const { base, files, conflicts } = this.apply(body);
       if (conflicts.length > 0) return this.changedToo(conflicts);
       const missing = files.filter((f) => !this.contents.has(f.sha256));
       if (missing.length > 0) return this.error(409, "contents_missing", { missing_count: missing.length, missing: missing.slice(0, 1000) });
-      const same = base && JSON.stringify(base.files) === JSON.stringify(files) && (body.merge === undefined || body.merge_since !== undefined);
+      const same = base && JSON.stringify(base.files) === JSON.stringify(files) && (body.merge === undefined || this.contains(base.number, Number(body.merge)));
       const taken = body.name && this.versions.find((x) => x.name === body.name && !(same && x === base));
       if (taken) return this.error(409, "version_name_taken", { version: taken.number });
       if (same && !(body.name && base.name && base.name !== body.name)) {
@@ -257,7 +265,7 @@ export class FakeAssets {
         return Response.json(this.view(base));
       }
       const { branch, commit, message, author, name, merge } = body;
-      this.versions.push({ branch, commit, message, author, name, files, merged: body.merge_since === undefined ? (merge ?? null) : null, based_on: base?.number ?? null, on_branch: body.based_on !== undefined, number: this.versions.length + 1 });
+      this.versions.push({ branch, commit, message, author, name, files, merged: merge ?? null, based_on: base?.number ?? null, on_branch: body.based_on !== undefined, number: this.versions.length + 1 });
       return Response.json(this.view(this.versions.at(-1)!), { status: 201 });
     }
     if (path === "/versions") return Response.json({ data: [...this.versions].reverse().slice(0, Number(url.searchParams.get("limit"))).map((v) => this.view(v)), next_cursor: null });
@@ -277,7 +285,7 @@ export class FakeAssets {
     if (path === "/deployments/preview") {
       const { base, files, conflicts } = body.version ? { base: undefined, files: this.versions[body.version - 1]!.files, conflicts: [] } : this.apply(body);
       if (conflicts.length > 0) return this.changedToo(conflicts);
-      const same = JSON.stringify(files) === JSON.stringify(base?.files ?? []);
+      const same = JSON.stringify(files) === JSON.stringify(base?.files ?? []) && (body.merge === undefined || (base !== undefined && this.contains(base.number, Number(body.merge))));
       const answer = { ...this.compare(files, body), version: body.version ?? (same ? (base?.number ?? null) : null) };
       const before = this.beforeVersion;
       this.beforeVersion = undefined;

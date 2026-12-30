@@ -981,10 +981,10 @@ export const OPERATIONS: Operation[] = [
       "type": "array",
       "description": "Instead of `version`: files as for a new version, before anything is sent. An empty list compares the newest version as it is."
      },
-     "merge": {
+     "lock_history": {
       "type": "any"
      },
-     "merge_since": {
+     "merge": {
       "type": "any"
      },
      "removed": {
@@ -1706,10 +1706,10 @@ export const OPERATIONS: Operation[] = [
       "type": "array",
       "description": "New and changed files. Their contents must be stored."
      },
-     "merge": {
+     "lock_history": {
       "type": "any"
      },
-     "merge_since": {
+     "merge": {
       "type": "any"
      },
      "message": {

@@ -127,7 +127,7 @@ describe("assets in a Git repository", () => {
     git(ann.cwd, "checkout", "-q", "main");
     git(ann.cwd, "pull", "-q");
     expect(() => git(ann.cwd, "merge", "-q", "boss")).toThrow();
-    await expect(assets(ann, ["pull"], {})).rejects.toThrow(/two versions after a Git merge, 3 and 2\. Join them with: exwave assets push/);
+    await expect(assets(ann, ["pull"], {})).rejects.toThrow(/two versions after a Git conflict, 3 and 2\. Join them with: exwave assets push/);
     await assets(ann, ["push"], {});
     expect(s.posts("/versions").at(-1)!.body).toMatchObject({ merge: 2 });
     expect(s.posts("/versions").at(-1)!.body).not.toHaveProperty("based_on");
@@ -341,8 +341,8 @@ describe("assets in a Git repository", () => {
     it("a push with nothing else takes the changes back, once", async () => {
       const ann = await reverted();
       await assets(ann, ["push"], {});
-      expect(s.posts("/versions").at(-1)!.body).toMatchObject({ files: [], removed: [], merge: 1, merge_since: 2 });
-      expect(said(ann)).toMatch(/went back from version 2 to version 1 in Git, so this push takes those changes back/);
+      expect(s.posts("/versions").at(-1)!.body).toMatchObject({ files: [], removed: [], lock_history: { version: 1, steps: [{ from: 1, to: 2 }, { from: 2, to: 1 }] } });
+      expect(said(ann)).toMatch(/went back in Git, so this push takes those changes back for your team too/);
       expect(said(ann)).toMatch(/not the same as in this version.*exwave assets pull/);
       expect([pushed("Art/a"), pushed("Art/b")]).toEqual(["1", undefined]);
       save(ann, "Third");
@@ -375,7 +375,8 @@ describe("assets in a Git repository", () => {
       git(ann.cwd, "checkout", "-q", "main");
       git(ann.cwd, "merge", "-q", "--no-ff", "--no-edit", "undo");
       await assets(ann, ["push"], {});
-      expect(s.posts("/versions").at(-1)!.body).toMatchObject({ merge: 1, merge_since: 2 });
+      expect(s.posts("/versions").at(-1)!.body).toMatchObject({ lock_history: { version: 1, steps: [{ from: 1, to: 2 }, { from: 2, to: 1 }] } });
+      expect([pushed("Art/a"), pushed("Art/b")]).toEqual(["1", undefined]);
     });
 
     it("a person's deploy does it, a build machine and an earlier version to look at do not", async () => {
@@ -398,7 +399,7 @@ describe("assets in a Git repository", () => {
       await reverted();
       const bob = clone();
       await assets(bob, ["pull", "latest"], {});
-      expect(said(bob)).toMatch(/newest version still has those changes.*git restore exwave-assets.lock.*exwave assets push/);
+      expect(said(bob)).toMatch(/this brings those changes in again.*git restore exwave-assets.lock.*exwave assets push/);
       git(bob.cwd, "restore", LOCK);
       await assets(bob, ["push"], {});
       expect(pushed("Art/a")).toBe("1");
@@ -419,6 +420,109 @@ describe("assets in a Git repository", () => {
       s.versions[1]!.number = 99;
       await assets(ann, ["push"], {});
       expect(s.posts("/versions").at(-1)!.body).not.toHaveProperty("merge");
+    });
+  });
+
+  describe("when both sides of a merge changed the version", () => {
+    const save = (ctx: Context, message: string) => git(ctx.cwd, "commit", "-qam", message);
+    const push = async (ctx: Context, files: Record<string, string>, message: string) => {
+      for (const [path, text] of Object.entries(files)) write(ctx, path, text);
+      await assets(ctx, ["push"], {});
+      save(ctx, message);
+    };
+    const names = () => s.versions.at(-1)!.files.map((f) => f.path).filter((f) => !f.endsWith(".meta"));
+    /** Ann reverts version 2 while Bob makes version 3 on top of it. Bob then gets a conflict: 3 and 1, from 2. */
+    async function revertedAndPushed() {
+      const ann = await shared();
+      await push(ann, { "Art/bad": "x" }, "Second");
+      git(ann.cwd, "push", "-q");
+      const bob = clone();
+      await assets(bob, ["pull"], {});
+      git(ann.cwd, "revert", "--no-edit", "HEAD");
+      git(ann.cwd, "push", "-q");
+      await push(bob, { "Art/bob": "b" }, "Bob's");
+      return bob;
+    }
+
+    it.each([["--no-rebase"], ["--rebase"]])("a revert on one side is not lost (git pull %s)", async (how) => {
+      const bob = await revertedAndPushed();
+      expect(() => git(bob.cwd, "pull", "-q", how)).toThrow();
+      await expect(assets(bob, ["pull"], {})).rejects.toThrow(/two versions after a Git conflict.*exwave assets push/);
+      await expect(prepareAssetsDeploy(bob, { yes: true })).rejects.toThrow(/exwave assets push/);
+      await assets(bob, ["push"], {});
+      const { lock_history } = s.posts("/versions").at(-1)!.body as { lock_history: { steps: object[] } };
+      expect(lock_history).not.toHaveProperty("version");
+      expect(lock_history.steps).toHaveLength(2);
+      expect(lock_history.steps).toEqual(expect.arrayContaining([{ from: 2, to: 3 }, { from: 2, to: 1 }]));
+      expect([s.versions.at(-1)!.on_branch, names()]).toEqual([false, ["Art/a", "Art/bob"]]);
+    });
+
+    it("a revert that a merge brought in without a conflict is not lost", async () => {
+      const ann = await shared();
+      await push(ann, { "Art/bad": "x" }, "Second");
+      git(ann.cwd, "push", "-q");
+      const bob = clone();
+      await assets(bob, ["pull"], {});
+      git(ann.cwd, "revert", "--no-edit", "HEAD");
+      git(ann.cwd, "push", "-q");
+      write(bob, "code.txt", "1");
+      git(bob.cwd, "add", "code.txt");
+      save(bob, "Code");
+      git(bob.cwd, "pull", "-q", "--no-rebase", "--no-edit");
+      await assets(bob, ["push"], {});
+      expect(names()).toEqual(["Art/a"]);
+    });
+
+    it("a branch that is merged after a revert does not hide it", async () => {
+      const ann = await shared();
+      await push(ann, { "Art/bad": "x" }, "Second");
+      git(ann.cwd, "revert", "--no-edit", "HEAD");
+      git(ann.cwd, "checkout", "-q", "-b", "cave");
+      await assets(ann, ["pull"], {});
+      await push(ann, { "Art/cave": "c" }, "Cave");
+      git(ann.cwd, "checkout", "-q", "main");
+      git(ann.cwd, "merge", "-q", "cave");
+      await assets(ann, ["push"], {});
+      expect(names()).toEqual(["Art/a", "Art/cave"]);
+    });
+
+    it("two branches that were merged both arrive", async () => {
+      const ann = await shared();
+      for (const name of ["one", "two"]) {
+        git(ann.cwd, "checkout", "-q", "-b", name, "main");
+        await assets(ann, ["pull"], {});
+        await push(ann, { [`Art/${name}`]: name }, name);
+      }
+      git(ann.cwd, "checkout", "-q", "main");
+      git(ann.cwd, "merge", "-q", "one");
+      expect(() => git(ann.cwd, "merge", "-q", "two")).toThrow();
+      await assets(ann, ["push"], {});
+      expect(names()).toEqual(["Art/a", "Art/one", "Art/two"]);
+      expect(readLock(join(ann.cwd, LOCK), P1)).toEqual([s.versions.length]);
+    });
+
+    it("a push during a rebase stays on its branch", async () => {
+      const ann = await shared();
+      git(ann.cwd, "checkout", "-q", "-b", "boss");
+      await push(ann, { "Art/boss": "b" }, "Boss");
+      git(ann.cwd, "checkout", "-q", "main");
+      await assets(ann, ["pull"], {});
+      await push(ann, { "Art/main": "m" }, "Main's");
+      git(ann.cwd, "checkout", "-q", "boss");
+      expect(() => git(ann.cwd, "rebase", "-q", "main")).toThrow();
+      await assets(ann, ["push"], {});
+      expect(s.posts("/versions").at(-1)!.body).toMatchObject({ branch: "boss", based_on: 3, merge: 2 });
+      expect([s.versions.at(-1)!.on_branch, names()]).toEqual([true, ["Art/a", "Art/boss", "Art/main"]]);
+    });
+
+    it("pull latest stops when the newest version lacks this project's work", async () => {
+      const ann = await shared();
+      git(ann.cwd, "checkout", "-q", "-b", "boss");
+      await push(ann, { "Art/boss": "b" }, "Boss");
+      await expect(assets(ann, ["pull", "latest"], {})).rejects.toThrow(/newest version, 1, does not have the files of version 2.*Merge this branch into main, then run exwave assets push from main first.*exwave assets pull 1/);
+      expect(read(ann, "Art/boss")).toBe("b");
+      await assets(ann, ["pull", "1"], {});
+      expect(read(ann, "Art/boss")).toBeUndefined();
     });
   });
 

@@ -53,40 +53,7 @@ export class Repo {
   }
 
   branch(): string | undefined {
-    const branch = this.try(["symbolic-ref", "--quiet", "--short", "HEAD"]);
-    if (branch) return branch;
-    // During a rebase, HEAD is a commit: Git keeps the branch's name in a file.
-    for (const name of ["rebase-merge/head-name", "rebase-apply/head-name"]) {
-      const file = this.try(["rev-parse", "--git-path", name]);
-      if (!file || !existsSync(resolve(this.root, file))) continue;
-      const ref = readFileSync(resolve(this.root, file), "utf8").trim();
-      if (ref.startsWith("refs/heads/")) return ref.slice("refs/heads/".length);
-    }
-    return undefined;
-  }
-
-  /** The branch that work is merged into: the repository's default one, or undefined when Git can't tell. */
-  mainBranch(): string | undefined {
-    const known = this.try(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])?.replace(/^origin\//, "");
-    if (known) return known;
-    const current = this.branch();
-    const found = ["main", "master"].filter((m) => m === current || this.refsOf(m).some((ref) => this.try(["rev-parse", "--verify", "--quiet", ref]) !== undefined));
-    return found.length === 1 ? found[0] : undefined;
-  }
-  private refsOf(branch: string): string[] {
-    return [`refs/remotes/origin/${branch}`, `refs/heads/${branch}`];
-  }
-
-  /**
-   * Is this work outside the main branch? When Git can't tell which one that is, no branch
-   * is, as without Git. Build machines often have a commit without a branch: it is main's
-   * only when main has it, which a pull request's is not.
-   */
-  apartFromMain(): boolean {
-    const main = this.mainBranch();
-    const branch = this.branch();
-    if (branch !== undefined) return main !== undefined && branch !== main;
-    return !main || !this.refsOf(main).some((ref) => this.try(["merge-base", "--is-ancestor", "HEAD", ref]) !== undefined);
+    return this.try(["symbolic-ref", "--quiet", "--short", "HEAD"]);
   }
 
   /** The name that this person's commits get. */
@@ -98,26 +65,9 @@ export class Repo {
   blob(at: string, file: string): string | undefined {
     return this.try(["rev-parse", "--verify", "--quiet", `${at}:${this.name(file)}`]) || undefined;
   }
-  /** What a file said before and after each of its last 100 changes, the oldest first. Merges don't count: they repeat a side's. */
-  changes(file: string): (string | undefined)[][] {
-    const log = this.try(["log", "--topo-order", "--full-history", "--no-merges", "--no-renames", "-n", "100", "--raw", "--no-abbrev", "--format=", "--", relative(this.root, file)]);
-    const lines = log?.split("\n").filter((l) => l.startsWith(":")) ?? [];
-    return this.texts(lines.reverse().map((l) => l.split(" ").slice(2, 4)));
-  }
-
   /** During a conflict: what the file said where both sides started, on this side and on the other one. */
   stages(file: string): (string | undefined)[] {
-    const entries = this.try(["ls-files", "--unmerged", "--", relative(this.root, file)])?.split("\n") ?? [];
-    const at = (stage: string) => entries.map((e) => e.split(/\s/)).find((e) => e[2] === stage)?.[1] ?? "";
-    return this.texts([[at("1"), at("2"), at("3")]])[0]!;
-  }
-
-  private texts(objects: string[][]): (string | undefined)[][] {
-    const wanted = [...new Set(objects.flat())].filter((o) => /[1-9a-f]/.test(o));
-    if (wanted.length === 0) return objects.map((group) => group.map(() => undefined));
-    const parts = this.run(["cat-file", "--batch=@@%(objectname)"], `${wanted.join("\n")}\n`).split(/^@@([0-9a-f]+)$/m);
-    const known = new Map(parts.flatMap((p, i) => (i % 2 === 1 ? [[p, parts[i + 1]!] as const] : [])));
-    return objects.map((group) => group.map((o) => known.get(o)));
+    return [1, 2, 3].map((stage) => this.try(["cat-file", "blob", `:${stage}:${this.name(file)}`]));
   }
 
   /** The commit's words for a version. */

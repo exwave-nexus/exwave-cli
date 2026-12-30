@@ -120,22 +120,7 @@ export class FakeAssets {
       } else if (f) list.set(path, f);
       else list.delete(path);
     };
-    // Takes back what the project gave up in Git, where it is still the same.
-    const has = (v: number, x: number) => this.contains(v, x);
-    const { version, steps = [] } = (body.lock_history ?? {}) as { version?: number; steps?: { from: number; to: number }[] };
-    for (const { from, to } of steps) {
-      if (!this.versions[from - 1] || !this.versions[to - 1] || has(to, from) || (version !== undefined && has(version, from))) continue;
-      const [a, b] = [from, to].map((v) => new Map(this.versions[v - 1]!.files.map((f) => [f.path, f])));
-      for (const path of new Set([...a!.keys(), ...b!.keys()])) {
-        const [f, back] = [a!.get(path), b!.get(path)];
-        if (back?.sha256 === f?.sha256 || list.get(path)?.sha256 !== f?.sha256) continue;
-        if (back) list.set(path, back);
-        else list.delete(path);
-        const mine = [...(body.files ?? []), ...(body.removed ?? [])].find((x: { path: string }) => x.path === path);
-        if (mine?.was !== undefined && mine.was === (f?.sha256 ?? null)) mine.was = back?.sha256 ?? null;
-      }
-    }
-    if (body.merge !== undefined && !(base && has(base.number, Number(body.merge)))) {
+    if (body.merge !== undefined && !(base && this.contains(base.number, Number(body.merge)))) {
       const from = this.find(String(body.merge))!;
       // Where the branch left: the last version of its line that is also below the base.
       const line = (v: FakeVersion | undefined): number[] => (v ? [v.number, ...line(this.find(String(v.based_on)))] : []);

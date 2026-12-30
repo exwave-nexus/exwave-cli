@@ -1,7 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { CliError, EXIT } from "../errors.js";
 import type { Repo } from "./repo.js";
-import type { LockHistory } from "./store.js";
 
 export const DEFAULT_LOCK = "exwave-assets.lock";
 const HEADER = "# The version of this game's files that goes with this code. Commit it with your code.\n# exwave assets push and pull write it.";
@@ -45,15 +44,6 @@ export function lockState(file: string, game: string, repo: Repo | undefined): {
   const [base, ours, theirs] = repo?.stages(file).map((text) => numberIn(text, game, file)) ?? [];
   if (ours === undefined || theirs === undefined) return { conflict: { ours: version, theirs: other } };
   return { conflict: { base: base ?? 0, ours, theirs } };
-}
-
-/** What Git says about the number. The steps of a conflict are those of its two sides. */
-export function lockHistory(file: string, game: string, repo: Repo): LockHistory {
-  const { version, conflict } = lockState(file, game, repo);
-  const { base, ours, theirs } = conflict ?? {};
-  const changes = conflict ? [[base, ours], [base, theirs]] : repo.changes(file).map((sides) => sides.map((text) => numberIn(text, game, file)));
-  const steps = changes.flatMap(([from, to]) => (from && to && from !== to ? [{ from, to }] : []));
-  return { ...(version === undefined ? {} : { version }), steps };
 }
 
 /** One version, or undefined for a text that names none or that nobody could use. */

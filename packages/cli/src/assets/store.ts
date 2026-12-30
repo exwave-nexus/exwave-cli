@@ -39,15 +39,6 @@ export interface Version extends Origin {
   created_at: string;
 }
 
-/**
- * How commits changed the number in the lock file, the oldest first. Exwave works out what the
- * project gave up, such as in a Git revert. No `version` while Git has a conflict in the file.
- */
-export interface LockHistory {
-  version?: number;
-  steps: { from: number; to: number }[];
-}
-
 /** What a push changes, on top of the newest version or of `based_on`. */
 export interface Change {
   /** `was`: what this computer had before, null for nothing. Left out, the file counts whatever happened since. */
@@ -60,7 +51,6 @@ export interface Change {
   commit_version?: number;
   /** A version of a Git branch that was merged. */
   merge?: number;
-  lock_history?: LockHistory;
 }
 
 /** A file that a colleague changed since this computer last had it. */

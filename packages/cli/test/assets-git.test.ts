@@ -6,6 +6,7 @@ import { readLock } from "../src/assets/lock.js";
 import { assets, prepareAssetsDeploy } from "../src/commands/assets.js";
 import type { Context } from "../src/context.js";
 import { FakeAssets, file } from "./assets-fake.js";
+import { deployTask } from "../src/commands/tasks.js";
 import { P1, scriptedPrompt, tempDir, testContext } from "./helpers.js";
 
 let s: FakeAssets;
@@ -208,6 +209,8 @@ describe("assets in a Git repository", () => {
     git(ann.cwd, "push", "-q");
     const live = s.versions.length - 1;
     await expect(run(build())).rejects.toThrow(new RegExp(`Nothing was deployed: a file was made live outside your project.* changed Art/a.*exwave assets merge ${live} on your computer.*--force`));
+    // Its advice works, with --complete too.
+    await deployTask(build(), ["assets"], { yes: true, force: true, complete: true, dryRun: true });
     // A person can choose, and --force is the project's side.
     const prompt = scriptedPrompt([1], [true]);
     ann.prompt = prompt;

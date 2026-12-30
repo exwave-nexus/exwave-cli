@@ -156,6 +156,7 @@ More, one command per API operation: exwave api logs --help`,
                                files that are not in them go
   --dry-run                    Assets: say what would change and who would get what, change nothing
   --undo-changes               Assets: also undo what somebody else changed (--yes does not)
+  --force                      Assets: replace files that somebody made live outside your project
   --yes                        Do not ask before files go live or the server rollout
   --immediate                  Server: stop running sessions now (default: when each one ends)
   --source-version <text>      Functions: shown in Nexus next to the version (default: the git commit)
@@ -371,6 +372,7 @@ export async function main(
           name: v.name,
           message: v.message,
           undoChanges: v["undo-changes"],
+          force: v.force,
           dryRun: v["dry-run"],
           complete: v.complete,
           location: v.location,

@@ -146,7 +146,6 @@ interface Sending extends Work, Outgoing {
 }
 
 async function readFolders(ctx: Context, w: Work, flags: AssetsFlags): Promise<Map<string, DiskFile>> {
-  assertFlags(flags);
   const u = ui(ctx.out);
   const reading = u.spinner("Reading the assets folders");
   const { files, links } = await scan(w.p, w.state).finally(() => reading.stop());
@@ -160,7 +159,8 @@ const noFiles = (p: AssetsProject) => new CliError(`There are no files to push i
 const baseOf = (w: Work) => lockedVersion(w) ?? (w.state.version || undefined);
 
 async function readChanges(ctx: Context, w: Work, flags: AssetsFlags): Promise<Sending> {
-  const base = baseOf(w);
+  // Folders that are complete replace whatever is there: without Git, they go on top of the newest version.
+  const base = flags.complete && !inGit(w) ? lockedVersion(w) : baseOf(w);
   const disk = await readFolders(ctx, w, flags);
   if (disk.size === 0 && w.state.syncedPaths().length === 0) throw noFiles(w.p);
   const change = flags.complete ? completeFolders(w.p, disk) : changesHere(w.p, disk, w.state);
@@ -277,6 +277,7 @@ function progress(ctx: Context): { start: (missing: { files: number }) => Progre
 }
 
 async function push(ctx: Context, flags: AssetsFlags): Promise<void> {
+  assertFlags(flags);
   const u = ui(ctx.out);
   await firstFolder(ctx, flags, false);
   const p = requireAssets(ctx, flags);

@@ -214,7 +214,7 @@ describe("exwave assets without Git", () => {
   it("a computer that never pulled does not overwrite anything", async () => {
     await pair();
     const fresh = game({ "Art/a.txt": "older", "Art/b.txt": "b1" });
-    await expect(assets(fresh, ["push"], { force: true })).rejects.toThrow(/not_latest/);
+    await expect(assets(fresh, ["push"], {})).rejects.toThrow(/changed the same file/);
     await assets(fresh, ["pull"], {});
     expect([read(fresh, "Art/a.txt"), read(fresh, "Art/old.txt")]).toEqual(["older", "old"]);
     await assets(fresh, ["push"], { force: true });
@@ -229,6 +229,13 @@ describe("exwave assets without Git", () => {
     await assets(ci, ["push"], { complete: true });
     expect(s.posts("/versions").at(-1)!.body).toEqual({ based_on: 1, files: [file("Art/a", "a2")], removed: [], replace: ["Art"] });
     expect(paths()).toEqual(["Art/a", "Levels/l"]);
+    // Without that file, a build machine that keeps its folders goes on top of the newest version.
+    rmSync(join(ci.cwd, "exwave-assets.lock"));
+    s.versions.push({ ...s.versions.at(-1)!, number: 3, based_on: 2 });
+    write(ci.cwd, "Art/a", "a3");
+    await assets(ci, ["push"], { complete: true });
+    expect(s.posts("/versions").at(-1)!.body).not.toHaveProperty("based_on");
+    expect([s.versions.length, s.text("Art/a")]).toEqual([4, "a3"]);
     mkdirSync(join(ci.cwd, "Levels"));
     await expect(assets(ci, ["push"], { complete: true })).rejects.toThrow(/Levels is empty.*Nothing was sent/);
     await expect(assets(ci, ["push"], { complete: true, force: true })).rejects.toThrow(/not both/);
@@ -237,7 +244,7 @@ describe("exwave assets without Git", () => {
   it("keeps what it knows by game, since an env can have a game of its own", async () => {
     const ctx = game({ "Art/a": "a" });
     await assets(ctx, ["push"], {});
-    await expect(assets(ctx, ["push"], { platform: "other-game" })).rejects.toThrow(/not_latest/);
+    await expect(assets(ctx, ["push"], { platform: "other-game" })).resolves.toBeUndefined();
     expect(s.posts("/versions").at(-1)!.body).toMatchObject({ files: [{ path: "Art/a", was: null }] });
     expect(s.posts("/versions").at(-1)!.body).not.toHaveProperty("based_on");
   });

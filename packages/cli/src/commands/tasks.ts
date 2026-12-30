@@ -26,6 +26,8 @@ export interface DeployTaskFlags extends TaskFlags {
   /** A name for the assets version. */
   name?: string;
   undoChanges?: boolean;
+  /** Assets: the project's side counts when a file was changed live by hand. */
+  force?: boolean;
   message?: string;
   dryRun?: boolean;
   complete?: boolean;
@@ -88,7 +90,7 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
   const assetLines: string[] = [];
   if (wanted.includes("assets")) {
     const c = gather ? { ...ctx, out: { ...ctx.out, out: (l: string) => assetLines.push(l) } } : ctx;
-    files = await prepareAssetsDeploy(c, { platform: flags.platform, env: flags.env, org: flags.org, location: flags.location, yes: flags.yes, name: flags.name, message: flags.message, undoChanges: flags.undoChanges, dryRun: flags.dryRun, complete: flags.complete });
+    files = await prepareAssetsDeploy(c, { platform: flags.platform, env: flags.env, org: flags.org, location: flags.location, yes: flags.yes, name: flags.name, message: flags.message, force: flags.force, undoChanges: flags.undoChanges, dryRun: flags.dryRun, complete: flags.complete });
   }
   if (wanted.includes("functions")) {
     await part("functions", (c) => deployFunctions(config, [], c.env, c.out, { activate: true, sourceVersion: flags.sourceVersion, ...opts }));

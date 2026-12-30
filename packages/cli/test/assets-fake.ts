@@ -140,7 +140,7 @@ export class FakeAssets {
   /** Without Git, a push must be on top of the newest version. */
   private notLatest(body: any): Response | undefined {
     const newest = this.versions.at(-1);
-    if (body.version || body.git || body.based_on === "live" || !newest || body.based_on === newest.number) return undefined;
+    if (body.version || body.git || body.based_on === "live" || !newest || body.based_on === undefined || body.based_on === newest.number) return undefined;
     return this.error(409, "not_latest", { latest: newest.number, author: newest.author ?? null });
   }
   private changedToo = (conflicts: object[]) => this.error(409, "files_changed", { conflict_count: conflicts.length, conflicts: conflicts.slice(0, 1000) });

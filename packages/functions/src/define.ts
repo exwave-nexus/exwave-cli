@@ -1,4 +1,5 @@
 import { type ContextOptions, createContext } from "./context.js";
+import { ECONOMY_PASS_HEADER } from "./economy.js";
 import { HttpError } from "./errors.js";
 import { toErrorResponse } from "./response.js";
 import type { Handler } from "./types.js";
@@ -15,6 +16,14 @@ export interface DefineOptions {
   serve?: boolean;
 }
 
+/** So that a function that forwards its headers to someone doesn't give the pass away. */
+function withoutPass(request: Request): Request {
+  if (!request.headers.has(ECONOMY_PASS_HEADER)) return request;
+  const headers = new Headers(request.headers);
+  headers.delete(ECONOMY_PASS_HEADER);
+  return new Request(request, { headers });
+}
+
 /**
  * Declares an Exwave Function. Use it as the default export of your function's `index.ts`:
  *
@@ -27,7 +36,7 @@ export function defineFunction(handler: Handler, options: DefineOptions = {}): E
     async fetch(request, contextOptions) {
       const ctx = createContext(request, contextOptions);
       try {
-        return await handler(request, ctx);
+        return await handler(withoutPass(request), ctx);
       } catch (err) {
         if (!(err instanceof HttpError) || err.status >= 500) {
           ctx.log.error(err instanceof Error ? err.message : String(err), {

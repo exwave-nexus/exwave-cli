@@ -2,7 +2,7 @@ import type { Player } from "./types.js";
 
 export const PLAYER_HEADER = "x-exwave-player";
 
-function base64UrlDecode(input: string): string {
+export function base64UrlDecode(input: string): string {
   const b64 = input.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(input.length / 4) * 4, "=");
   const binary = atob(b64);
   const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));

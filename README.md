@@ -224,8 +224,8 @@ exwave logout                         # revokes this machine's keys
   goes to production, and says so before a change.
 - Commands about the whole game (`exwave api billing …`, `exwave api platforms delete`) always
   use the game, and refuse `--env dev`.
-- Assets are only in production for now: `exwave deploy` stops before it deploys anything when
-  assets are part of a deploy to another environment.
+- Versions of assets belong to the game: every environment has the same ones, and each has its own
+  live version. Turn on Asset Storage once, with `exwave assets push --env production`.
 - `.exwave/` sits next to `exwave.toml` (or in the folder where you ran `exwave use`),
   is found from sub-folders, and holds a `.gitignore` with `*`, so it never shows up
   in git and your own `.gitignore` is not touched. It never holds secrets.

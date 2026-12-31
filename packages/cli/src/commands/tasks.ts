@@ -4,7 +4,6 @@ import { type Config, loadConfig, PROJECT_FILE } from "../config.js";
 import type { Context } from "../context.js";
 import { CliError, EXIT, UsageError } from "../errors.js";
 import { formatLine, LogsApi, parseSince } from "../logs.js";
-import { assertAssetsEnvironment } from "../environments.js";
 import { bindRemote } from "../remote.js";
 import { printJson } from "../output.js";
 import { ui } from "../ui/print.js";
@@ -78,15 +77,9 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
 
   // Asset Storage takes the game's name as it is. A build machine's key may only write assets, and not list games.
   const known = ctx.env.EXWAVE_API_KEY && config.platform && wanted.every((p) => p === "assets");
-  if (!known) {
-    await bindRemote(ctx, config, flags, { changes: true });
-    if (wanted.includes("assets")) {
-      const rest = wanted.filter((p) => p !== "assets");
-      assertAssetsEnvironment(config, `Nothing was deployed. ${rest.length > 0 ? `Deploy the rest with: exwave deploy ${rest.join(" ")}` : "Deploy them with: exwave deploy assets --env production"}`);
-    }
-    // Every part goes to the same environment, also one that was picked from a list just now.
-    if (config.bound?.account && config.envName) flags = { ...flags, env: config.envName };
-  }
+  await bindRemote(ctx, config, flags, { changes: true, asWritten: Boolean(known) });
+  // Every part goes to the same environment, also one that was picked from a list just now.
+  if (config.bound?.account && config.envName) flags = { ...flags, env: config.envName };
 
   let rollout: ServerDeployment | undefined;
   let serverContext = ctx;

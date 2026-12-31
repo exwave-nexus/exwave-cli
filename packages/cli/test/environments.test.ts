@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
@@ -7,6 +7,7 @@ import { deployTask } from "../src/commands/tasks.js";
 import { targetName } from "../src/commands/target.js";
 import { loadConfig, parseProjectFile } from "../src/config.js";
 import { bindRemote, type BindOptions } from "../src/remote.js";
+import { FakeAssets } from "./assets-fake.js";
 import { apiError, type Call, envId, type FakeOrg, fakeNexus, loginFor, P1, P2, project, scriptedPrompt, testContext } from "./helpers.js";
 
 const BOSS = { id: P1, slug: "boss-rush", name: "Boss Rush" };
@@ -191,11 +192,47 @@ describe("commands in an environment", () => {
     expect(calls.at(-1)!.url).toContain(`/platforms/${DEV}/services`);
   });
 
-  it("stops assets outside production, before anything is sent", async () => {
-    const { ctx, calls, run } = setup(studio(["dev"]), { toml: '[assets]\nfolders = ["Art"]\n' });
-    writeFileSync(join(ctx.cwd, "Art"), "");
-    expect(await run("deploy")).toBe(2);
-    expect(ctx.out.errors.at(-1)).toMatch(/Assets are only in production for now, and this is dev\. Nothing was deployed\. Deploy the rest with: exwave deploy functions/);
+  it("deploys assets to the chosen environment, with the versions and lock file of the game", async () => {
+    const cloud = await FakeAssets.start();
+    try {
+      const { ctx, run } = setup(studio(["dev"]), { toml: '[assets]\nfolders = ["Art"]\n' });
+      const nexus = ctx.fetch;
+      const sent: string[] = [];
+      ctx.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        if (!String(input).includes("/assets/")) return nexus(input, init);
+        sent.push(String(input));
+        return cloud.fetch(input, init);
+      }) as typeof fetch;
+      mkdirSync(join(ctx.cwd, "Art"));
+      writeFileSync(join(ctx.cwd, "Art", "hero.png"), "hero");
+      writeFileSync(join(ctx.cwd, "exwave-assets.lock"), "");
+      const code = await run("deploy", "assets", "--yes");
+      expect(ctx.out.errors.join("\n")).toMatch(/Assets version 1 is live/);
+      expect(code).toBe(0);
+      expect(sent.length).toBeGreaterThan(0);
+      expect(sent.every((url) => url.includes(`/platforms/${DEV}/`))).toBe(true);
+      // The address says which environment: naming it too could only disagree.
+      expect(cloud.calls.some((c) => c.body && typeof c.body === "object" && "environment" in c.body)).toBe(false);
+      expect(cloud.live?.version).toBe(1);
+      expect(ctx.out.errors.join("\n")).toMatch(/Deploying to boss-rush, environment dev/);
+      expect(readFileSync(join(ctx.cwd, "exwave-assets.lock"), "utf8")).toMatch(/game = "boss-rush"\nversion = 1/);
+    } finally {
+      cloud.stop();
+    }
+  });
+
+  it("asks for production to turn on Asset Storage, before a question about its location", async () => {
+    const prompt = scriptedPrompt([]);
+    const { ctx, calls, run } = setup(studio(["dev"]), {
+      toml: '[assets]\nfolders = ["Art"]\n',
+      prompt,
+      extra: (c) => (c.url.includes("/assets/") ? apiError(404, "storage_not_enabled") : undefined),
+    });
+    mkdirSync(join(ctx.cwd, "Art"));
+    writeFileSync(join(ctx.cwd, "Art", "hero.png"), "hero");
+    expect(await run("assets", "push")).toBe(6);
+    expect(ctx.out.errors.join("\n")).toMatch(/Turn it on once, for all its environments: exwave assets push --env production/);
+    expect(prompt.asked).toEqual([]);
     expect(calls.every((c) => c.method === "GET")).toBe(true);
   });
 

@@ -54,10 +54,3 @@ export async function pickEnvironment(ctx: Context, envs: GameEnvironment[]): Pr
   const items = [...envs.filter((e) => !e.isProduction), ...envs.filter((e) => e.isProduction)];
   return items[await ctx.prompt!.select("Which environment?", items.map((e) => ({ label: e.name, hint: e.slug })))]!;
 }
-
-/** Until Asset Storage shares one set of versions between a game's environments. */
-export function assertAssetsEnvironment(config: Config, instead = "Use --env production."): void {
-  if (config.gameFrom === "envs" || isProduction(config)) return;
-  throw new CliError(`Assets are only in production for now, and this is ${config.envName}. ${instead}`, EXIT.usage);
-}
-

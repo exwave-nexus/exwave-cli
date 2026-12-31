@@ -8,7 +8,7 @@ calling player already verified).
 
 | Path | Published as | What it is |
 | --- | --- | --- |
-| `packages/functions` | `@exwave-nexus/functions` | `defineFunction`, `ctx` (`player`, `log`, `env`, ids), `json`, `HttpError`, and `database()` from `@exwave-nexus/functions/db` |
+| `packages/functions` | `@exwave-nexus/functions` | `defineFunction`, `defineEvent`, `ctx` (`player`, `economy`, `log`, `env`, ids), `json`, `HttpError`, and `database()` from `@exwave-nexus/functions/db` |
 | `packages/cli` | `@exwave-nexus/cli` (bin `exwave`) | Task commands (`exwave init / status / deploy / logs / db`, `exwave assets add / tag / push / pull / merge / ls`, `exwave server init / build / deploy`), `exwave login / logout / whoami`, `exwave env list / create / delete / write`, `exwave use`, `exwave run`, `exwave auth serve`, `exwave functions new / serve / deploy / list / deployments / rollback / delete / secrets / logs / ci`, and one command per developer API operation under `exwave api`, grouped by service (`platforms`, `auth`, `postgres`, `functions`, `logs`, `assets`, `game-servers`, `byos`, `billing`, `org`, `me`) |
 | `templates/starter` | bundled in the CLI | What `exwave functions new` creates in an empty folder |
 
@@ -184,6 +184,23 @@ export default defineFunction(async (req, ctx) => {
   return json({ coins: wallet?.coins });
 });
 ```
+
+Coins, items and trades are in `ctx.economy`, which needs no API key:
+
+```ts
+const change = await ctx.economy.change({
+  take: { gold: 50 },
+  give: { "iron-sword": 1 },
+  event: { call: "receipt" }, // optional: a function to call once the change is safe
+});
+```
+
+- The game sends an `Idempotency-Key` header with each tap. The same key counts once, so it
+  can send the call again when it gets no answer.
+- A refusal such as `not_enough` reaches the game as a 409, unless the function catches it.
+- `defineEvent` declares the function that `event.call` names. It runs again until it succeeds,
+  for three days. Only the economy can call it.
+- It doesn't work in `exwave functions serve` yet.
 
 Called at `https://functions-prod.exwave.net/<platform uuid>/<function>`. Every call
 has a 3 s wall-clock limit and 128 MiB of memory.

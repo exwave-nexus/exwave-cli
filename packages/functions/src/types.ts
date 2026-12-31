@@ -1,6 +1,8 @@
+import type { Economy } from "./economy.js";
+
 /** The player who called the function, as the Exwave router verified their player access token (PAT). */
 export interface Player {
-  /** The PAT subject, e.g. `managed:<platform id>:<user id>`. Stable per player: use it as your key. */
+  /** How they signed in and their id, e.g. `managed:<user id>`. Stable per player: use it as your key. */
   id: string;
   /** How the player signed in (the PAT's `auth_method`), e.g. `managed` or `trusted`. */
   method: string;
@@ -39,6 +41,8 @@ export interface Context {
   player: Player | null;
   /** The verified player, or throws `UnauthorizedError` (answered as 401) when there is none. */
   requirePlayer(): Player;
+  /** Coins, items and trades. It needs no API key. */
+  economy: Economy;
   log: Logger;
   env: Env;
   platformId: string;

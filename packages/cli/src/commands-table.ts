@@ -320,10 +320,17 @@ export const HAND_WRITTEN: Record<string, string> = {
   "platforms.postgresql.update": "exwave api postgres mongodb on|off",
   "platforms.postgresql.objects.export": "exwave db objects export",
   "platforms.postgresql.objects.import": "exwave db objects import",
-  "functions.github_connection.get": "exwave functions ci status",
-  "functions.github_connection.set": "exwave functions ci setup",
-  "functions.github_connection.update": "exwave functions ci resume",
-  "functions.github_connection.delete": "exwave functions ci remove",
+  "platforms.github.get": "exwave ci status",
+  "platforms.github.set": "exwave ci setup",
+  "platforms.github.branches.update": "exwave ci resume",
+  "platforms.github.delete": "exwave ci remove",
+  "platforms.github.runs.start": "exwave ci start",
+  "platforms.github.runs.finish": "exwave ci deploy",
+  // Deprecated: they answer "update the CLI".
+  "functions.github_connection.get": "exwave ci status",
+  "functions.github_connection.set": "exwave ci setup",
+  "functions.github_connection.update": "exwave ci resume",
+  "functions.github_connection.delete": "exwave ci remove",
 };
 
 /**

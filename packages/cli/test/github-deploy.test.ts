@@ -119,8 +119,8 @@ describe("functions deploy on GitHub", () => {
   it("stops before the build when deploys are paused or the repository is refused", async () => {
     const dir = withFunctions(["a"]);
     for (const [status, code, hint] of [
-      [409, "github_deploys_paused", /exwave functions ci resume/],
-      [403, "github_not_connected", /exwave functions ci setup/],
+      [409, "github_deploys_paused", /409 github_deploys_paused/],
+      [403, "github_not_connected", /403 github_not_connected/],
       [403, "github_source_refused", /403 github_source_refused/],
     ] as const) {
       const { fetch } = services({}, () => apiError(status, code));

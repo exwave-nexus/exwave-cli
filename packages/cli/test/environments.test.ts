@@ -251,14 +251,6 @@ describe("commands in an environment", () => {
     expect(used.every((c) => c.url.includes(STAGING))).toBe(true);
   });
 
-  it("sets up GitHub deploys for production unless an environment is named", async () => {
-    const { calls, run } = setup(studio(["dev"]), { extra: (c) => (c.url.endsWith("/github-connection") ? apiError(404, "github_not_connected") : undefined) });
-    await run("functions", "ci", "status");
-    expect(calls.at(-1)!.url).toContain(`/platforms/${P1}/functions/github-connection`);
-    await run("functions", "ci", "status", "--env", "dev");
-    expect(calls.at(-1)!.url).toContain(`/platforms/${DEV}/functions/github-connection`);
-  });
-
   it("shows the environment in exwave status", async () => {
     const { ctx, run } = setup(studio(["dev"]));
     expect(await run("status")).toBe(0);

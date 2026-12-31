@@ -474,8 +474,8 @@ function that is live but no longer in the folder (it never deletes one). `--fol
 chooses the functions folder.
 
 In a GitHub Actions job without `EXWAVE_API_KEY`, `deploy` signs in with the token that GitHub
-makes for the job (`permissions: id-token: write`), and `--game` takes the game's ID. The
-workflow of [exwave-nexus/deploy](https://github.com/exwave-nexus/deploy) does this.
+makes for the job (`permissions: id-token: write`), and `--game` takes the game's ID. To deploy on
+every push, see [below](#deploy-on-every-push-to-github).
 
 Import packages with their version: `npm:zod@3.24.1`. A `package.json` also works, but
 edge-runtime then packs all of `node_modules` in each function. When that is over the 20 MiB
@@ -502,27 +502,39 @@ worker that mirrors the production headers and limits:
   `app` role) when `[run]` has a `database_url`. `.env.local`
   still provides function secrets and can set `EXWAVE_DATABASE_URL` itself.
 
-### Deploy on every push to GitHub
+## Deploy on every push to GitHub
+
+Each environment can follow one branch. For example, `dev` follows `dev` and production follows
+`main`: a push to `dev` changes only the dev environment, and a merge into `main` is a release.
 
 ```sh
-exwave functions ci setup      # asks a few questions, with a suggestion for each (--yes accepts them)
-exwave functions ci status     # the repository, the branch and the last deploy
-exwave functions ci resume     # start automatic deploys again after a rollback
-exwave functions ci remove     # delete the rule and the workflow file
+exwave ci setup      # asks which branch each environment follows, and writes the workflow file
+exwave ci status     # the repository, the branches and the last deploys
+exwave ci resume     # start deploys again after a rollback
+exwave ci remove     # disconnect the repository and delete the workflow file
 ```
 
-`setup` does two things. It saves a rule in Exwave: this repository and this branch can update
-the game's functions. And it writes `.github/workflows/exwave-<game>.yml`, which you commit.
-There is no key to put on GitHub: GitHub signs a message that says where the deploy comes from,
-and Exwave compares it with the rule. Every person who can push to the branch can change the
-functions.
+`setup` saves the branches in Exwave and writes `.github/workflows/exwave-<game>.yml`. Commit it
+and push it to every branch that an environment follows. There is no key to put on GitHub: GitHub
+signs a message that says where the run comes from, and Exwave compares it with the saved
+branches. Everyone who can push to production's branch can change production, so protect that
+branch on GitHub. Only an owner or an admin who is signed in can connect a repository.
 
-The workflow starts only when a listed file changes: the functions, `package.json` and the lock
-file, the folders given with `--shared`, and the workflow file itself. Run `setup` again to change
-an answer. It asks before it replaces a file you edited (`--force` without a terminal). One game
-has one branch: for a test game, run `exwave functions ci setup --branch dev --game <slug>`.
+A run deploys the functions and the files of `exwave.toml`, never the game server. It builds and
+compares everything before the first change. When it fails halfway, start it again: it finishes
+the job. A branch that no environment follows deploys nothing, and its run is green.
 
-A rollback pauses automatic deploys, so that the next push does not bring the bug back.
+- **Your computer.** When an environment follows a branch, `exwave deploy` works from that branch
+  only. From another one it stops and names the branch to merge into. `exwave deploy server` still
+  works from any branch.
+- **Rollback.** A rollback of the functions or the files pauses the environment's deploys, so that
+  the next push does not bring the bug back.
+- **Git LFS.** The run does not download LFS files. It takes them from the version in
+  `exwave-assets.lock`, and stops when that version has other files. Run `exwave assets push`
+  and commit the lock file with your change.
+
+`exwave functions ci` was the older command, for the functions of one branch. Run
+`exwave ci setup` once to replace its workflow file: your install and build commands are kept.
 
 ## Contracts
 

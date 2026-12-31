@@ -19,7 +19,7 @@ export async function githubToken(env: NodeJS.ProcessEnv, fetchImpl: Fetch): Pro
   const bearer = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
   if (!url || !bearer) {
     throw new CliError(
-      'This workflow may not sign in to Exwave. Add "id-token: write" under "permissions:" in the workflow file (exwave functions ci setup writes it), or set EXWAVE_API_KEY.',
+      'This workflow may not sign in to Exwave. Add "id-token: write" under "permissions:" in the workflow file (exwave ci setup writes it), or set EXWAVE_API_KEY.',
       EXIT.auth,
     );
   }
@@ -42,11 +42,27 @@ export async function githubToken(env: NodeJS.ProcessEnv, fetchImpl: Fetch): Pro
   return value;
 }
 
+/** GitHub's token for many calls: a new one every two minutes, well before it stops working. */
+export function githubTokens(env: NodeJS.ProcessEnv, fetchImpl: Fetch, now = Date.now): () => Promise<string> {
+  let last: { at: number; token: Promise<string> } | undefined;
+  return () => {
+    if (!last || now() - last.at > 120_000) {
+      const token = githubToken(env, fetchImpl);
+      last = { at: now(), token };
+      token.catch(() => (last = undefined));
+    }
+    return last.token;
+  };
+}
+
 /** A warning on the page of the GitHub run (an annotation), or a plain line elsewhere. */
 export function warningLine(env: NodeJS.ProcessEnv, message: string): string {
-  if (!onGitHub(env)) return `Warning: ${message}`;
-  return `::warning title=Exwave::${message.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`;
+  return onGitHub(env) ? annotation("warning", message) : `Warning: ${message}`;
 }
+
+/** A line that GitHub also shows on the page of the run. */
+export const annotation = (kind: "notice" | "warning", message: string): string =>
+  `::${kind} title=Exwave::${message.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`;
 
 /** Adds Markdown to the summary of the GitHub run. Does nothing elsewhere. */
 export function runSummary(env: NodeJS.ProcessEnv, markdown: string): void {

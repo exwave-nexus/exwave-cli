@@ -3143,6 +3143,7 @@ export const OPERATIONS: Operation[] = [
   "method": "DELETE",
   "path": "/v1/platforms/{platform}/functions/github-connection",
   "summary": "Disconnect GitHub",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -3158,6 +3159,7 @@ export const OPERATIONS: Operation[] = [
   "method": "GET",
   "path": "/v1/platforms/{platform}/functions/github-connection",
   "summary": "Get the GitHub connection",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -3175,6 +3177,7 @@ export const OPERATIONS: Operation[] = [
   "method": "PATCH",
   "path": "/v1/platforms/{platform}/functions/github-connection",
   "summary": "Resume deploys from GitHub",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -3209,6 +3212,7 @@ export const OPERATIONS: Operation[] = [
   "method": "PUT",
   "path": "/v1/platforms/{platform}/functions/github-connection",
   "summary": "Connect a GitHub repository and branch",
+  "deprecated": true,
   "pathParams": [
    {
     "name": "platform",
@@ -3349,6 +3353,139 @@ export const OPERATIONS: Operation[] = [
     ]
    }
   },
+  "responseTypes": [
+   "application/json"
+  ]
+ },
+ {
+  "id": "platforms.github.delete",
+  "method": "DELETE",
+  "path": "/v1/platforms/{platform}/github",
+  "summary": "Disconnect the GitHub repository",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The game's slug or ID, never an environment's."
+   }
+  ],
+  "query": [],
+  "headers": [],
+  "responseTypes": []
+ },
+ {
+  "id": "platforms.github.get",
+  "method": "GET",
+  "path": "/v1/platforms/{platform}/github",
+  "summary": "Read which GitHub branch deploys to each environment",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The slug or ID of the game, or of one of its environments."
+   }
+  ],
+  "query": [],
+  "headers": [],
+  "responseTypes": [
+   "application/json"
+  ]
+ },
+ {
+  "id": "platforms.github.set",
+  "method": "PUT",
+  "path": "/v1/platforms/{platform}/github",
+  "summary": "Connect a GitHub repository and choose the branches",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The game's slug or ID, never an environment's."
+   }
+  ],
+  "query": [],
+  "headers": [],
+  "body": {
+   "required": true,
+   "contentTypes": [
+    "application/json"
+   ],
+   "fields": {
+    "props": {
+     "repository": {
+      "type": "string",
+      "description": "`owner/name` on GitHub."
+     },
+     "branches": {
+      "type": "array"
+     }
+    },
+    "required": [
+     "repository",
+     "branches"
+    ]
+   }
+  },
+  "responseTypes": [
+   "application/json"
+  ]
+ },
+ {
+  "id": "platforms.github.branches.update",
+  "method": "PATCH",
+  "path": "/v1/platforms/{platform}/github/branches/{environment}",
+  "summary": "Change the branch of an environment, or resume its deploys",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The game's slug or ID, never an environment's."
+   },
+   {
+    "name": "environment",
+    "description": "The environment's name, such as `production`."
+   }
+  ],
+  "query": [],
+  "headers": [],
+  "body": {
+   "required": true,
+   "contentTypes": [
+    "application/json"
+   ],
+   "fields": {
+    "props": {},
+    "required": []
+   }
+  },
+  "responseTypes": [
+   "application/json"
+  ]
+ },
+ {
+  "id": "platforms.github.runs.finish",
+  "method": "POST",
+  "path": "/v1/platforms/{platform}/github/runs/finish",
+  "summary": "Record a finished deploy from GitHub",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The game's ID, as in the workflow file."
+   }
+  ],
+  "query": [],
+  "headers": [],
+  "responseTypes": []
+ },
+ {
+  "id": "platforms.github.runs.start",
+  "method": "POST",
+  "path": "/v1/platforms/{platform}/github/runs/start",
+  "summary": "Ask which environment a GitHub run deploys to",
+  "pathParams": [
+   {
+    "name": "platform",
+    "description": "The game's ID, as in the workflow file."
+   }
+  ],
+  "query": [],
+  "headers": [],
   "responseTypes": [
    "application/json"
   ]

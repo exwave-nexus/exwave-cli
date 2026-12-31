@@ -3,7 +3,7 @@ import { isAbsolute, join, relative, resolve as resolvePath } from "node:path";
 import { type DiskFile, markSynced, scan, syncPlan } from "../assets/list.js";
 import type { AssetFile } from "../assets/files.js";
 import { DEFAULT_LOCK, lockState, writeLock } from "../assets/lock.js";
-import { assertFolder, assertNoLinks, type AssetsProject, assetsProject, cleanFolder, editProjectFile, loadAssets, requireAssets } from "../assets/project.js";
+import { assertFolder, assertNoLinks, type AssetsProject, assetsProject, cleanFolder, editProjectFile, loadAssets, requireAssets, withFolders } from "../assets/project.js";
 import { assertFlags, buildChanges, changesHere, completeFolders, hasNoFolders, HERE, markSent, type Outgoing, settled, versions } from "../assets/push.js";
 import { originOf, Repo, settingsCommit, writeGitignore } from "../assets/repo.js";
 import { LocalState } from "../assets/state.js";
@@ -158,6 +158,32 @@ async function readFolders(ctx: Context, w: Work, flags: AssetsFlags): Promise<M
   return files;
 }
 
+/** On a computer, the real files can be downloaded. Never send the small texts in their place. */
+function assertNoLfs(disk: Map<string, DiskFile>): void {
+  const left = [...disk.values()].filter((f) => f.lfs);
+  if (left.length > 0) throw new CliError(`Git LFS has not downloaded ${names(left)}, so nothing was sent. Run git lfs pull first.`, EXIT.conflict);
+}
+
+/**
+ * On a build machine, Git LFS files are often not downloaded. That is fine when the version
+ * of this commit has the same ones: Exwave has the real files. Returns what the build may send.
+ */
+async function withoutLfs(store: AssetStore, w: Work, disk: Map<string, DiskFile>, complete: boolean): Promise<{ disk: Map<string, DiskFile>; left: Set<string> }> {
+  const left = [...disk.values()].filter((f) => f.lfs);
+  if (left.length === 0) return { disk, left: new Set() };
+  const commit = lockedVersion(w);
+  const real = left.map(({ path, lfs }) => ({ path, ...lfs! }));
+  if (commit === undefined || (await store.compare({ git: true, based_on: commit, files: real, removed: [] })).version !== commit) {
+    throw new CliError(
+      `${names(left)} ${left.length === 1 ? "is" : "are"} in Git LFS and not downloaded here, and ${commit === undefined ? `there is no ${w.p.lockName} that names their version` : `version ${commit}, which ${w.p.lockName} names, has other files`}. Nothing was deployed. On a computer with the real files (git lfs pull), run exwave assets push, then commit ${w.p.lockName}.`,
+      EXIT.conflict,
+    );
+  }
+  const all = new Map([...disk].map(([path, f]) => [path, f.lfs ? { ...f, ...f.lfs } : f]));
+  // A complete folder is sent as a whole. Otherwise the version of the commit brings these files.
+  return { disk: all, left: new Set(complete ? [] : real.map((f) => f.path)) };
+}
+
 const noFiles = (p: AssetsProject) => new CliError(`There are no files to push in ${p.folders.map((f) => f || p.single).join(", ")}.`, EXIT.usage);
 
 /** The version this work builds on: the lock file's, or without one, the last this computer got or sent. */
@@ -167,6 +193,7 @@ async function readChanges(ctx: Context, w: Work, flags: AssetsFlags): Promise<S
   // Folders that are complete replace whatever is there: without Git, they go on top of the newest version.
   const base = flags.complete && !inGit(w) ? lockedVersion(w) : baseOf(w);
   const disk = await readFolders(ctx, w, flags);
+  assertNoLfs(disk);
   if (disk.size === 0 && w.state.syncedPaths().length === 0) throw noFiles(w.p);
   const change = flags.complete ? completeFolders(w.p, disk) : changesHere(w.p, disk, w.state);
   return { ...w, disk, change: { ...(inGit(w) ? { git: true } : {}), ...(base === undefined ? {} : { based_on: base }), ...change }, theirs: new Map() };
@@ -756,7 +783,14 @@ async function pickGroups(ctx: Context, config: Config, flags: AssetsFlags): Pro
 }
 
 export interface AssetsDeployment {
-  run(): Promise<void>;
+  /** Which version is live afterwards. Nothing after a dry run. */
+  run(): Promise<{ version: number; changed: boolean } | undefined>;
+}
+
+/** A run on GitHub: Exwave named the environment, and GitHub's token signs in. */
+export interface GithubTarget {
+  config: Config;
+  client: ApiClient;
 }
 
 const UNDOES = "Somebody changed this since your last deploy, and this deploy undoes it:";
@@ -791,15 +825,14 @@ function settingsOf(config: Config): Settings {
  * The assets part of `exwave deploy`. Sends what changed here, compares with what is live, says
  * who gets which files, and asks; `run` then makes them live in one step.
  */
-export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Promise<AssetsDeployment> {
-  const u = ui(ctx.out);
-  if (!flags.dryRun) await firstFolder(ctx, flags, true);
-  const p = requireAssets(ctx, flags);
+export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags, github?: GithubTarget): Promise<AssetsDeployment> {
+  if (!flags.dryRun && !github) await firstFolder(ctx, flags, true);
+  const p = github ? withFolders(assetsProject(github.config)) : requireAssets(ctx, flags);
   const w = start(ctx, p);
   if (!flags.dryRun) await checkGitignore(ctx, w, flags);
-  const store = await openStore(ctx, p.config, flags);
+  const store = github ? new AssetStore(github.client, github.config.platform!, ctx.fetch, ctx.sleep) : await openStore(ctx, p.config, flags);
   // Without the folders there is only what the project says: the same as on a build machine.
-  const build = Boolean(ctx.env.CI) || hasNoFolders(p, w.state);
+  const build = Boolean(github || ctx.env.CI) || hasNoFolders(p, w.state);
   const s = build ? undefined : await readChanges(ctx, w, flags);
   if (!flags.dryRun) await ensureStorage(ctx, p.config, store, flags);
   else if (!(await store.storage())) throw new CliError("This game does not use Asset Storage yet, so there is nothing live to compare with. To see what would be sent: exwave assets push --dry-run", EXIT.notFound);
@@ -812,19 +845,20 @@ export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Pro
   const base = baseOf(w);
   let change: Change | undefined;
   if (onLive) {
-    const disk = build ? await readFolders(ctx, w, flags) : new Map<string, DiskFile>();
-    const top = build ? buildChanges(p, disk, w.state, flags.complete === true) : unsent && flags.dryRun ? withoutWas(s.change) : { files: [], removed: [] };
+    const { disk, left } = build ? await withoutLfs(store, w, await readFolders(ctx, w, flags), flags.complete === true) : { disk: new Map<string, DiskFile>(), left: new Set<string>() };
+    const top = build ? without(left, buildChanges(p, disk, w.state, flags.complete === true)) : unsent && flags.dryRun ? withoutWas(s.change) : { files: [], removed: [] };
     const commit = lockedVersion(w);
     change = { ...top, based_on: "live", ...(commit === undefined ? {} : { commit_version: commit }) };
   } else if (unsent && flags.dryRun) change = s.change;
   else if (base === undefined) throw noFiles(p);
-  return deployment(ctx, w, store, change ?? base!, build || flags.dryRun ? flags : { ...flags, name: undefined });
+  return deployment(ctx, w, store, change ?? base!, build || flags.dryRun ? flags : { ...flags, name: undefined }, Boolean(github));
 }
 
+const without = (paths: Set<string>, change: Change): Change => ({ ...change, files: change.files.filter((f) => !paths.has(f.path)) });
 const withoutWas = ({ files, removed, replace }: Change): Change => ({ files: files.map(({ path, sha256, size }) => ({ path, sha256, size })), removed: removed.map(({ path }) => ({ path })), ...(replace ? { replace } : {}) });
 
 /** `what` goes live: a version as it is, or changes on top of what is live. */
-async function deployment(ctx: Context, w: Work, store: AssetStore, what: Change | number, flags: AssetsFlags): Promise<AssetsDeployment> {
+async function deployment(ctx: Context, w: Work, store: AssetStore, what: Change | number, flags: AssetsFlags, github: boolean): Promise<AssetsDeployment> {
   const u = ui(ctx.out);
   const { p } = w;
   const settings = settingsOf(p.config);
@@ -833,9 +867,12 @@ async function deployment(ctx: Context, w: Work, store: AssetStore, what: Change
   const onLive = o?.change.based_on === "live";
   const live = <T>(work: Promise<T>) => forAdmins(ctx, "make files live", ` ${typeof what === "number" || commit_version !== undefined ? `Version ${commit_version ?? what} is in Exwave: ask one of them to run exwave deploy assets.` : "Send your files for the team with: exwave assets push"}`, work);
 
+  // A push can't choose: a person does, on a computer, with this branch.
+  const pass = (flag: string) => (github ? `run exwave deploy assets ${flag} on your computer, on this branch` : `pass ${flag}`);
+
   let number: number | null | undefined;
   const liveSides = versions("the live version", "your project", (some, n) =>
-    `Nothing was deployed: ${n === 1 ? "a file was" : "files were"} made live outside your project, and your project changes ${n === 1 ? "it" : "them"} too. ${some}. To bring the live files into your project, run exwave assets merge ${number ?? "with the number of the live version"} on your computer and commit ${p.lockName}. To replace them with your project's, pass --force.`, true);
+    `Nothing was deployed: ${n === 1 ? "a file was" : "files were"} made live outside your project, and your project changes ${n === 1 ? "it" : "them"} too. ${some}. To bring the live files into your project, run exwave assets merge ${number ?? "with the number of the live version"} on your computer and commit ${p.lockName}. To replace them with your project's, ${pass("--force")}.`, true);
   const settle = async <T>(ask: boolean, work: () => Promise<T>): Promise<T> => {
     if (!o) return work();
     if (!onLive) return settled(ctx, o, HERE, { force: flags.force, ask: false }, work);
@@ -865,7 +902,7 @@ async function deployment(ctx: Context, w: Work, store: AssetStore, what: Change
       for (const x of c.undoes ?? []) u.line(x.message);
       u.info(`Would send ${count(c.to_send.files)} (${formatBytes(c.to_send.bytes)}). Nothing was changed.`);
     }
-    return { run: async () => {} };
+    return { run: async () => undefined };
   }
 
   let undo = false;
@@ -877,7 +914,7 @@ async function deployment(ctx: Context, w: Work, store: AssetStore, what: Change
     for (const x of c.undoes) u.line(x.message);
     if (!flags.undoChanges) {
       if (flags.yes || !ctx.prompt) {
-        throw new CliError(`Nothing was deployed, because it undoes what somebody changed since your last deploy: ${c.undoes.map((x) => x.message).join("; ")}. To keep it, make the same change in your project. To undo it, pass --undo-changes.`, EXIT.conflict);
+        throw new CliError(`Nothing was deployed, because it undoes what somebody changed since your last deploy: ${c.undoes.map((x) => x.message).join("; ")}. To keep it, make the same change in your project. To undo it, ${pass("--undo-changes")}.`, EXIT.conflict);
       }
       if (!(await ctx.prompt.confirm("Undo these changes?", false))) throw new CliError(`Cancelled: nothing was deployed. To keep the changes, make them in your project too.`, EXIT.error);
     }
@@ -901,6 +938,7 @@ async function deployment(ctx: Context, w: Work, store: AssetStore, what: Change
       const done = (version: number, changed: boolean, id?: string) => {
         if (ctx.out.json) printJson(ctx.out, { version, changed, deployment: id ?? null, files: compared.files });
         else u.ok(`Assets version ${version} is ${changed ? "" : "already "}live: ${count(compared.files.total)}`);
+        return { version, changed };
       };
       for (let round = 0; ; round++) {
         const same = !compared.changed && flags.name === undefined && (onLive || compared.live?.version === what) ? compared.live?.version : undefined;

@@ -45,6 +45,11 @@ export function mainBranch(top: string): string {
   return git(top, ["symbolic-ref", "--short", "HEAD"]) || "main";
 }
 
+/** Is there such a branch here, or on origin the last time Git looked? */
+export function hasBranch(top: string, name: string): boolean {
+  return ["refs/heads", "refs/remotes/origin"].some((where) => git(top, ["rev-parse", "--verify", "--quiet", `${where}/${name}`]));
+}
+
 export function validBranch(top: string, name: string): boolean {
   return git(top, ["check-ref-format", "--branch", name]) === name;
 }
@@ -86,23 +91,10 @@ export function closestFile(top: string, from: RepoPath, names: string[]): RepoP
   return undefined;
 }
 
-/** The functions folder to suggest: exwave.toml's, else one named "functions" that holds functions. */
-export function suggestFunctionsFolder(top: string, projectRoot: string, declared: string | undefined): RepoPath | undefined {
-  const own = join(projectRoot, declared ?? "functions");
-  if (declared || isDir(own)) return toRepoPath(top, own);
-  const files = (git(top, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]) ?? "").split("\0");
-  const found = new Set<string>();
-  for (const f of files) {
-    const m = /^((?:.*\/)?functions)\/[^/]+\/index\.ts$/.exec(f);
-    if (m) found.add(m[1]!);
-  }
-  return [...found].sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))[0];
-}
-
-/** The folder for the commands: the closest one with a package.json, else the top. */
-export function suggestDirectory(top: string, functions: RepoPath): RepoPath {
+/** The folder for the commands: the closest one with a package.json, else the project's. */
+export function suggestDirectory(top: string, functions: RepoPath, project: RepoPath): RepoPath {
   const file = closestFile(top, functions, ["package.json"]);
-  return file ? posix.dirname(file) : ".";
+  return file ? posix.dirname(file) : project;
 }
 
 const LOCK_FILES: Record<string, string> = {
@@ -129,20 +121,5 @@ export function suggestInstall(top: string, directory: RepoPath): string {
   return "npm install";
 }
 
-/** The files outside the functions folder that change what a build gives. */
-export function buildFiles(top: string, functions: RepoPath, directory: RepoPath): RepoPath[] {
-  const files = [
-    existsSync(join(top, directory, "package.json")) ? posix.join(directory, "package.json") : undefined,
-    closestFile(top, functions, ["deno.json", "deno.jsonc"]),
-    closestFile(top, functions, ["deno.lock"]),
-    closestFile(top, directory, Object.keys(LOCK_FILES)),
-  ];
-  return files.filter((f): f is string => f !== undefined);
-}
-
-/** Files buildFiles can name: a list of paths with other files in it was edited by hand. */
-export const BUILD_FILE_NAMES = ["package.json", "deno.json", "deno.jsonc", "deno.lock", ...Object.keys(LOCK_FILES)];
-
 /** Where the workflow files are, in a repository. */
 export const workflowsDir = (top: string) => join(top, ".github", "workflows");
-

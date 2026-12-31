@@ -6,7 +6,8 @@ import { areaHelp, isArea, isGroup, NOT_YET, runApi } from "./commands/api.js";
 import { runArea } from "./commands/api-area.js";
 import { HAND_SUBCOMMANDS } from "./commands-table.js";
 import { assets, ASSETS_HELP } from "./commands/assets.js";
-import { CI_HELP, functionsCi } from "./commands/functions-ci.js";
+import { assertBranchDeploys } from "./ci/followed.js";
+import { CI_HELP, ci } from "./commands/ci.js";
 import { deploy } from "./commands/deploy.js";
 import { envCreate, envDelete, envList, envWrite, runWithEnv, use } from "./commands/env.js";
 import { logs } from "./commands/logs.js";
@@ -43,6 +44,8 @@ Start here:
   status                        What the game uses, and the state of each part
   deploy [functions] [assets] [server]
                                 Deploy what exwave.toml declares (asks before files or servers change)
+  ci setup | status | resume | remove
+                                Deploy on every push to GitHub: each environment follows a branch
   logs [--since 1h] [--level error] [--player <id>] [--server <name>] [--fleet <name>]
                                 Follow the game's logs (--since or --no-follow: past lines)
   assets add | tag | push | pull | ls
@@ -116,7 +119,6 @@ const TOP_HELP: Record<string, string> = {
   functions secrets list                                         List secret names
   functions secrets set KEY=VALUE… [--env-file <file>]           Set secrets
   functions secrets unset KEY…                                   Remove secrets
-  functions ci setup | status | resume | remove                  Deploy on every push to GitHub (exwave functions ci --help)
 
 More, one command per API operation: exwave api functions --help`,
   env: `exwave env: the environments of your game, such as dev next to production
@@ -180,6 +182,7 @@ More, one command per API operation: exwave api logs --help`,
 
 More: exwave functions --help, exwave assets --help, exwave server --help`,
   assets: ASSETS_HELP,
+  ci: CI_HELP,
   server: SERVER_HELP,
   db: DB_HELP,
   auth: `exwave auth: player sign-in
@@ -233,10 +236,9 @@ function parse(argv: string[]) {
       dockerfile: { type: "string" },
       role: { type: "string" },
       mongodb: { type: "boolean" },
-      branch: { type: "string" },
+      branch: { type: "string", multiple: true },
       directory: { type: "string" },
       install: { type: "string" },
-      shared: { type: "string", multiple: true },
       repository: { type: "string" },
       create: { type: "boolean" },
       force: { type: "boolean" },
@@ -364,8 +366,7 @@ export async function main(
     return EXIT.ok;
   }
   if (v.help || p.length === 0) {
-    if (area === "functions" && p[1] === "ci") output.out(CI_HELP);
-    else output.out(TOP_HELP[p[0] ?? ""] ?? HELP);
+    output.out(TOP_HELP[p[0] ?? ""] ?? HELP);
     return EXIT.ok;
   }
   const envFlags = { env: v.env, org: v.org };
@@ -398,6 +399,18 @@ export async function main(
           immediate: v.immediate,
         });
         return 0;
+      case "ci":
+        return await ci(ctx, p.slice(1), {
+          platform: v.platform,
+          ...envFlags,
+          branch: v.branch,
+          directory: v.directory,
+          install: v.install,
+          build: v.build,
+          repository: v.repository,
+          yes: v.yes,
+          force: v.force,
+        });
       case "assets":
         await assets(ctx, p.slice(1), {
           platform: v.platform,
@@ -518,21 +531,7 @@ async function functions(
   v: ReturnType<typeof parse>["values"],
   envFlags: { env?: string; org?: string },
 ): Promise<number> {
-  if (command === "ci") {
-    return await functionsCi(ctx, args, {
-      platform: v.platform,
-      ...envFlags,
-      branch: v.branch,
-      folder: v.folder,
-      directory: v.directory,
-      install: v.install,
-      build: v.build,
-      shared: v.shared,
-      repository: v.repository,
-      yes: v.yes,
-      force: v.force,
-    });
-  }
+  if (command === "ci") throw new UsageError(`exwave functions ci is now exwave ci, for functions and files: exwave ci ${args[0] ?? "--help"}`);
   const { out, env } = ctx;
   const config = loadConfig(ctx.cwd, env, { platform: v.platform, envName: v.env });
   const need = (what: string) => {
@@ -560,6 +559,7 @@ async function functions(
     case "deploy":
       if (v.folder) config.functionsDir = resolve(ctx.cwd, v.folder);
       await remote(true);
+      if (!v["no-activate"]) await assertBranchDeploys(ctx, config);
       await deploy(config, args, env, out, { activate: !v["no-activate"], sourceVersion: v["source-version"], fetchImpl: ctx.fetch });
       return 0;
     case "list":

@@ -527,8 +527,9 @@ the job. A branch that no environment follows deploys nothing, and its run is gr
 - **Your computer.** When an environment follows a branch, `exwave deploy` works from that branch
   only. From another one it stops and names the branch to merge into. `exwave deploy server` still
   works from any branch.
-- **Rollback.** A rollback of the functions or the files pauses the environment's deploys, so that
-  the next push does not bring the bug back.
+- **Rollback.** A rollback of the functions pauses the environment's deploys, so that the next push
+  does not bring the bug back. A rollback of the files in Nexus pauses nothing: those files stay as
+  they are, and the next push deploys the others.
 - **Git LFS.** The run does not download LFS files. It takes them from the version in
   `exwave-assets.lock`, and stops when that version has other files. Run `exwave assets push`
   and commit the lock file with your change.

@@ -173,8 +173,8 @@ Pushing needs an image credential, which you create in Nexus: the CLI opens the 
 ## A function
 
 ```ts
-import { defineFunction, json } from "npm:@exwave-nexus/functions@^0.1";
-import { database } from "npm:@exwave-nexus/functions@^0.1/db";
+import { defineFunction, json } from "npm:@exwave-nexus/functions@^0.2";
+import { database } from "npm:@exwave-nexus/functions@^0.2/db";
 
 export default defineFunction(async (req, ctx) => {
   const player = ctx.requirePlayer(); // 401 when the call has no player token

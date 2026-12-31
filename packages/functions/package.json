@@ -1,6 +1,6 @@
 {
   "name": "@exwave-nexus/functions",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Write Exwave Functions: defineFunction, the request context (ctx.player, ctx.economy, ctx.log, ctx.env) and clients for your Exwave PostgreSQL database.",
   "license": "MIT",
   "repository": {

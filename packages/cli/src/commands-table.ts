@@ -45,7 +45,6 @@ export const GROUPS: Record<string, string> = {
   "auth providers": "External sign-in providers",
   "auth tokens": "Player access tokens",
   "functions deployments": "Function deployments",
-  "functions secrets": "Secrets that every function of a platform reads (use variables instead)",
   "postgres objects": "JSON objects",
   "postgres objects fields": "JSON object fields",
   "logs labels": "Log labels",
@@ -153,9 +152,6 @@ export const COMMANDS: CommandEntry[] = [
   c("functions update", "functions.update"),
   c("functions overview", "functions.overview.get"),
   c("functions deployments get", "functions.deployments.get"),
-  c("functions secrets list", "functions.secrets.list"),
-  c("functions secrets set", "functions.secrets.set"),
-  c("functions secrets delete", "functions.secrets.delete", { confirm: true }),
 
   // exwave api logs
   c("logs query", "logs_query"),

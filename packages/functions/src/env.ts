@@ -26,7 +26,7 @@ export function createEnv(source: EnvSource = defaultEnvSource): Env {
     require: (key) => {
       const value = source(key);
       if (value === undefined || value === "") {
-        throw new MissingEnvError(key, "Set it with `exwave functions secrets set`.");
+        throw new MissingEnvError(key, "Add it on the Variables page in Nexus, then redeploy the function.");
       }
       return value;
     },

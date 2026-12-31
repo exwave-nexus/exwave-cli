@@ -1,4 +1,4 @@
-import { defineFunction, HttpError, json } from "npm:@exwave-nexus/functions@^0.1";
+import { defineFunction, HttpError, json } from "npm:@exwave-nexus/functions@^0.2";
 
 // Called at https://functions-prod.exwave.net/<platform>/hello
 // Locally: exwave functions serve, then curl localhost:9000/hello

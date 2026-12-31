@@ -1,47 +1,24 @@
 import { ApiClient } from "./client.js";
-import { CliError } from "./errors.js";
 import type { Fetch } from "./http.js";
 
 /** The CLI's view of Nexus's `/v1` answers (camelCase inside the CLI). */
 
-export type ReferenceKind = "publishable_key" | "functions_url" | "postgresql_url";
-export type ReferenceTarget = "exwave" | "local";
-
-export interface EnvironmentReference {
-  variableName: string;
-  kind: ReferenceKind;
-  platform: { id: string; slug: string };
-  target: ReferenceTarget;
-  localPort?: number | null;
-  postgresqlRole?: "owner" | "app" | "read_only" | null;
-}
-
-export interface EnvironmentSummary {
-  id: string;
+/** An environment of a game, such as `dev`. Production is the game itself. */
+export interface GameEnvironment {
   name: string;
-  owner: "user" | "org";
-  description?: string | null;
-  isOrgDefault: boolean;
-  isUserDefault: boolean;
-  usable: boolean;
-  /** Names the first reference the caller cannot resolve. A string or an object. */
-  unusableReason?: unknown;
-  references: EnvironmentReference[];
-}
-
-export interface ResolvedVariable {
-  name: string;
-  value: string;
-  kind: ReferenceKind;
+  /** The ID every service takes as the platform. */
   platformId: string;
-  target: ReferenceTarget;
-  localPort?: number | null;
-  postgresqlRole?: string | null;
+  /** `boss-rush--dev`; for production the game's own. */
+  slug: string;
+  isProduction: boolean;
+  state: "active" | "deleting";
+  createdAt: string;
 }
 
-export interface ResolvedEnvironment {
-  environment: { id: string; name: string; owner: "user" | "org" };
-  variables: ResolvedVariable[];
+/** What an app needs to reach a game or environment. Both are public. */
+export interface Connection {
+  publishableKey: string;
+  functionsUrl: string;
 }
 
 export interface Organization {
@@ -78,56 +55,22 @@ export interface LoginResponse {
   }[];
 }
 
-/** Text for an env's `unusableReason`, whichever shape Nexus sends. */
-export function describeUnusable(reason: unknown): string {
-  if (!reason) return "a reference you cannot resolve";
-  if (typeof reason === "string") return reason;
-  if (typeof reason === "object") {
-    const r = reason as Record<string, unknown>;
-    const name = r.variableName ?? r.variable_name ?? r.reference;
-    const msg = r.message ?? r.reason ?? r.code;
-    if (name && msg) return `${String(name)}: ${String(msg)}`;
-    if (name) return `${String(name)} cannot be resolved`;
-    if (msg) return String(msg);
-  }
-  return JSON.stringify(reason);
-}
-
 type Snake = Record<string, unknown>;
 
-function reference(r: Snake): EnvironmentReference {
+export function environmentFromApi(e: Snake): GameEnvironment {
   return {
-    variableName: r.variable_name as string,
-    kind: r.kind as ReferenceKind,
-    platform: r.platform as { id: string; slug: string },
-    target: r.target as ReferenceTarget,
-    localPort: (r.local_port as number | null | undefined) ?? null,
-    postgresqlRole: (r.postgresql_role as EnvironmentReference["postgresqlRole"]) ?? null,
-  };
-}
-
-/** `/v1/environments` uses `organization` where the CLI says `org`. */
-function owner(o: unknown): "user" | "org" {
-  return o === "user" ? "user" : "org";
-}
-
-export function environmentFromApi(e: Snake): EnvironmentSummary {
-  return {
-    id: e.id as string,
     name: e.name as string,
-    owner: owner(e.owner),
-    description: (e.description as string | null | undefined) ?? null,
-    isOrgDefault: Boolean(e.is_org_default),
-    isUserDefault: Boolean(e.is_user_default),
-    usable: e.usable !== false,
-    unusableReason: e.unusable_reason,
-    references: ((e.references as Snake[] | undefined) ?? []).map(reference),
+    platformId: (e.platform_id as string).toLowerCase(),
+    slug: e.slug as string,
+    isProduction: Boolean(e.is_production),
+    state: e.state as GameEnvironment["state"],
+    createdAt: e.created_at as string,
   };
 }
 
 /**
- * Nexus's part of the developer API (`/v1/me`, `/v1/platforms`, `/v1/environments`,
- * `/v1/cli/login`) on api.exwave.net. One client per credential: one CLI key per
+ * Nexus's part of the developer API (`/v1/me`, `/v1/platforms` and a game's
+ * environments, `/v1/cli/login`) on api.exwave.net. One client per credential: one CLI key per
  * organization, or EXWAVE_API_KEY.
  */
 export class NexusApi {
@@ -142,16 +85,8 @@ export class NexusApi {
     this.client = new ApiClient(baseUrl, key, fetchImpl, onUnauthorized);
   }
 
-  private async call<T>(id: string, what: string, body?: unknown): Promise<T> {
-    try {
-      return await this.client.json<T>(id, { body }, what);
-    } catch (e) {
-      // Nexus names the variable an error is about (environment_not_usable, postgresql_not_found).
-      const d = (e as CliError).apiError?.details as { variable_name?: unknown } | undefined;
-      if (e instanceof CliError && typeof d?.variable_name === "string") e.message = `${e.message} (variable ${d.variable_name})`;
-      if (e instanceof CliError && e.apiError?.status) Object.assign(e, { status: e.apiError.status });
-      throw e;
-    }
+  private call<T>(id: string, what: string, body?: unknown, path?: Record<string, string>): Promise<T> {
+    return this.client.json<T>(id, { body, path }, what);
   }
 
   async me(): Promise<Me> {
@@ -171,29 +106,26 @@ export class NexusApi {
     return this.client.all<PlatformSummary>("cli.platforms.list", {}, "Listing platforms");
   }
 
-  async environments(): Promise<EnvironmentSummary[]> {
-    return (await this.client.all<Snake>("cli.environments.list", {}, "Listing environments")).map(environmentFromApi);
+  /** The environments of a game (its slug or ID), production first. */
+  async environments(game: string): Promise<GameEnvironment[]> {
+    return (await this.client.all<Snake>("platforms.environments.list", { path: { platform: game } }, "Listing the game's environments")).map(environmentFromApi);
   }
 
-  async resolve(body: { name?: string; command: string; cliVersion: string; hostname: string }): Promise<ResolvedEnvironment> {
-    const r = await this.call<Snake>(
-      "cli.environments.resolve",
-      body.name ? `Resolving env ${body.name}` : "Resolving the default env",
-      { name: body.name, command: body.command, cli_version: body.cliVersion, hostname: body.hostname },
-    );
-    const e = r.environment as Snake;
-    return {
-      environment: { id: e.id as string, name: e.name as string, owner: owner(e.owner) },
-      variables: ((r.variables as Snake[] | undefined) ?? []).map((v) => ({
-        name: v.name as string,
-        value: v.value as string,
-        kind: v.kind as ReferenceKind,
-        platformId: v.platform_id as string,
-        target: v.target as ReferenceTarget,
-        localPort: (v.local_port as number | null | undefined) ?? null,
-        postgresqlRole: (v.postgresql_role as string | null | undefined) ?? null,
-      })),
-    };
+  async createEnvironment(game: string, name: string): Promise<GameEnvironment> {
+    const r = await this.call<{ environment: Snake }>("platforms.environments.create", `Creating ${name}`, { name }, { platform: game });
+    return environmentFromApi(r.environment);
+  }
+
+  /** Asks for the deletion, or continues it. True once nothing is left. */
+  async deleteEnvironment(game: string, name: string): Promise<boolean> {
+    const r = await this.call<{ environment: { state: string } }>("platforms.environments.delete", `Deleting ${name}`, undefined, { platform: game, name });
+    return r.environment.state === "deleted";
+  }
+
+  /** `platform`: a game's or an environment's ID or slug. */
+  async connection(platform: string): Promise<Connection> {
+    const r = await this.call<{ connection: Snake }>("platforms.connection.get", "Reading what an app connects with", undefined, { platform });
+    return { publishableKey: r.connection.publishable_key as string, functionsUrl: r.connection.functions_url as string };
   }
 
   /** Deletes the calling CLI key. */

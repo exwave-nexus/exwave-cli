@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Context, Prompt } from "../src/context.js";
 import { memoryCredentialStore, type StoredLogin } from "../src/credentials.js";
-import type { EnvironmentSummary, PlatformSummary } from "../src/nexus.js";
+import type { PlatformSummary } from "../src/nexus.js";
 import type { Output } from "../src/output.js";
 
 export const P1 = "11111111-1111-4111-8111-111111111111";
@@ -60,53 +60,45 @@ export interface FakeOrg {
   key: string;
   org: { id: string; slug: string; name: string };
   role?: string;
-  envs?: EnvironmentSummary[];
   platforms?: PlatformSummary[];
-  /** Values by variable name, for resolve. */
-  values?: Record<string, string>;
+  /** Names of the environments besides production, by the game's slug. `deleting:` in front of one that is going. */
+  envs?: Record<string, string[]>;
+  /** The key can't read the environments. */
+  envsForbidden?: boolean;
+  /** Environments and games without a database. */
+  noDatabase?: boolean;
 }
 
-export function env(name: string, over: Partial<EnvironmentSummary> = {}): EnvironmentSummary {
-  return {
-    id: `env-${name}-${Math.random().toString(36).slice(2, 8)}`,
-    name,
-    owner: "org",
-    isOrgDefault: false,
-    isUserDefault: false,
-    usable: true,
-    references: [],
-    ...over,
-  };
+/** The ID the fake gives an environment. */
+export const envId = (game: string, name: string): string => {
+  const hex = Buffer.from(`${game}--${name}`).toString("hex").padEnd(12, "0").slice(-12);
+  return `eeeeeeee-0000-4000-8000-${hex}`;
+};
+
+/** A game's environments as the API lists them, production first. */
+export function environmentsOf(game: PlatformSummary, names: string[] = []): Record<string, unknown>[] {
+  return [
+    { name: "production", platform_id: game.id, slug: game.slug, is_production: true, state: "active", created_at: "2026-12-01T10:00:00.000Z" },
+    ...names.map((n) => {
+      const name = n.replace("deleting:", "");
+      return { name, platform_id: envId(game.slug, name), slug: `${game.slug}--${name}`, is_production: false, state: name === n ? "active" : "deleting", created_at: "2026-12-30T10:00:00.000Z" };
+    }),
+  ];
 }
 
-/** An env as `/v1/environments` sends it (snake_case, owner `organization`). */
-export function envToApi(e: EnvironmentSummary): Record<string, unknown> {
-  return {
-    id: e.id,
-    name: e.name,
-    owner: e.owner === "org" ? "organization" : "user",
-    description: e.description ?? null,
-    is_org_default: e.isOrgDefault,
-    is_user_default: e.isUserDefault,
-    usable: e.usable,
-    ...(e.unusableReason !== undefined ? { unusable_reason: e.unusableReason } : {}),
-    references: e.references.map((r) => ({
-      variable_name: r.variableName,
-      kind: r.kind,
-      platform: r.platform,
-      target: r.target,
-      local_port: r.localPort ?? null,
-      postgresql_role: r.postgresqlRole ?? null,
-    })),
-  };
+/** Answers for a game that has production only, for tests about something else. */
+export function onlyProduction(c: Call, id = P1): Response | undefined {
+  const url = new URL(c.url);
+  if (!url.pathname.endsWith("/environments")) return undefined;
+  return Response.json({ data: environmentsOf({ id, slug: "my-game", name: "My Game" }), next_cursor: null });
 }
 
 export const apiError = (status: number, code: string, message = code) =>
   Response.json({ error: { code, message, request_id: "req_test" } }, { status });
 
 /**
- * A fake of Nexus's part of the developer API (`/v1/me`, `/v1/platforms`,
- * `/v1/environments`, `/v1/cli/login`), routed by bearer key. Unknown keys answer 401.
+ * A fake of Nexus's part of the developer API (`/v1/me`, `/v1/platforms` with
+ * environments and connection values, `/v1/cli/login`), routed by bearer key. Unknown keys answer 401.
  * `extra` answers any other route first (return undefined to fall through).
  */
 export function fakeNexus(orgs: FakeOrg[], extra?: (c: Call, o: FakeOrg) => Response | undefined | Promise<Response | undefined>) {
@@ -119,34 +111,40 @@ export function fakeNexus(orgs: FakeOrg[], extra?: (c: Call, o: FakeOrg) => Resp
     const answered = await extra?.(c, o);
     if (answered) return answered;
     const route = `${c.method} ${url.pathname}`;
+    const [, , , ref, part, name] = url.pathname.split("/").map(decodeURIComponent);
+    const games = o.platforms ?? [];
+    const listed = (g: PlatformSummary) => environmentsOf(g, o.envs?.[g.slug]);
+    const game = games.find((g) => g.id === ref || g.slug === ref);
+    if (part === "environments") {
+      if (o.envsForbidden) return apiError(403, "forbidden", "Needs platform: read");
+      if (!game) return apiError(404, "platform_not_found", `No platform ${ref}`);
+      if (c.method === "GET") return Response.json({ data: listed(game), next_cursor: null });
+      if (c.method === "POST") {
+        const created = (c.body as { name: string }).name;
+        (o.envs ??= {})[game.slug] = [...(o.envs[game.slug] ?? []), created];
+        return Response.json({ environment: listed(game).at(-1) }, { status: 201 });
+      }
+      const environment = listed(game).find((e) => e.name === name);
+      return Response.json({ environment: { ...environment, state: "deleted" } });
+    }
+    const target = games.flatMap(listed).find((e) => e.platform_id === ref || e.slug === ref);
+    if (part === "connection") {
+      if (!target) return apiError(404, "platform_not_found", `No platform ${ref}`);
+      return Response.json({ connection: { publishable_key: `pk:${String(target.slug)}`, functions_url: `https://fn.test/${String(target.platform_id)}` } });
+    }
+    if (target && part === "services") {
+      return Response.json({ services: { auth: { state: "ready" }, postgresql: { state: o.noDatabase ? "missing" : "ready", database_id: o.noDatabase ? null : "db-1" }, asset_storage: { state: "missing" } } });
+    }
+    if (target && url.pathname.endsWith("/databases/db-1/connection")) {
+      return Response.json({ connection: { url: `postgresql://${(c.body as { role: string }).role}@db/${String(target.slug)}` } });
+    }
     switch (route) {
       case "GET /v1/me":
         return Response.json({ kind: "user", user: { id: "u1", email: "dev@example.com" }, organization: o.org, role: o.role ?? "owner", permissions: {} });
       case "GET /v1/platforms":
         return Response.json({ data: o.platforms ?? [], next_cursor: null });
-      case "GET /v1/environments":
-        return Response.json({ data: (o.envs ?? []).map(envToApi), next_cursor: null });
       case "DELETE /v1/cli/login":
         return new Response(null, { status: 204 });
-      case "POST /v1/environments/resolve": {
-        const body = c.body as { name?: string };
-        const candidates = (o.envs ?? []).filter((e) => e.name === body.name);
-        const e = candidates.find((x) => x.owner === "user") ?? candidates[0];
-        if (!e) return apiError(404, "environment_not_found", "No such env");
-        return Response.json({
-          environment: { id: e.id, name: e.name, owner: e.owner === "org" ? "organization" : "user" },
-          selected_by: "name",
-          variables: e.references.map((r) => ({
-            name: r.variableName,
-            value: o.values?.[r.variableName] ?? `${e.name}:${r.variableName}`,
-            kind: r.kind,
-            platform_id: r.platform.id,
-            target: r.target,
-            local_port: r.localPort ?? null,
-            postgresql_role: r.postgresqlRole ?? null,
-          })),
-        });
-      }
       default:
         return apiError(404, "not_found", `No route ${route}`);
     }

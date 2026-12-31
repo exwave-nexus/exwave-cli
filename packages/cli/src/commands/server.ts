@@ -228,7 +228,8 @@ function repositoryName(game: string): string {
 
 /** The game's slug, looked up when exwave.toml or --game names it by UUID, so every machine pushes to the same repository. */
 async function gameSlug(client: ApiClient, config: Config): Promise<string> {
-  if (!UUID.test(config.game!)) return config.game!;
+  const known = config.bound?.game.slug;
+  if (known && !UUID.test(known)) return known;
   const games = await client.all<{ id: string; slug: string }>("cli.platforms.list", {}, "Reading the game's name");
   return games.find((g) => g.id.toLowerCase() === config.platform)?.slug ?? config.game!;
 }
@@ -292,7 +293,7 @@ export interface ServerDeployment {
 export async function prepareServerDeploy(ctx: Context, flags: ServerFlags): Promise<ServerDeployment> {
   const u = ui(ctx.out);
   const config = loadConfig(ctx.cwd, ctx.env, { platform: flags.platform, envName: flags.env });
-  await bindRemote(ctx, config, flags);
+  await bindRemote(ctx, config, flags, { changes: true });
   if (!config.apiKey) throw new CliError("No API key. Run exwave login, or set EXWAVE_API_KEY (instance: write, registry: read).", EXIT.auth);
   const client = new ApiClient(ctx.apiUrl, config.apiKey, ctx.fetch, ctx.env.EXWAVE_API_KEY ? "Check EXWAVE_API_KEY." : "Run: exwave login");
   const path = { platform: config.platform! };
@@ -477,7 +478,7 @@ async function pushImage(ctx: Context, config: Config, run: Run, local: string, 
 }
 
 async function credentialsUrl(ctx: Context, config: Config): Promise<string> {
-  const account = (await findPlatform(ctx, config.platform!)).account;
+  const account = config.bound?.account;
   const org = account ? (await account.organization()).slug : undefined;
   return `${ctx.nexusUrl}/app/${org ? `org/${org}` : "account"}/image-credentials`;
 }

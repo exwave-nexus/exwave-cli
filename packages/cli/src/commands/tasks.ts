@@ -4,7 +4,7 @@ import { type Config, loadConfig, PROJECT_FILE } from "../config.js";
 import type { Context } from "../context.js";
 import { CliError, EXIT, UsageError } from "../errors.js";
 import { formatLine, LogsApi, parseSince } from "../logs.js";
-import { bindRemote, findPlatform } from "../remote.js";
+import { bindRemote } from "../remote.js";
 import { printJson } from "../output.js";
 import { ui } from "../ui/print.js";
 import { type AssetsDeployment, prepareAssetsDeploy } from "./assets.js";
@@ -75,6 +75,12 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
     results[name] = lines.length > 0 ? JSON.parse(lines.join("\n")) : null;
   };
 
+  // Asset Storage takes the game's name as it is. A build machine's key may only write assets, and not list games.
+  const known = ctx.env.EXWAVE_API_KEY && config.platform && wanted.every((p) => p === "assets");
+  await bindRemote(ctx, config, flags, { changes: true, asWritten: Boolean(known) });
+  // Every part goes to the same environment, also one that was picked from a list just now.
+  if (config.bound?.account && config.envName) flags = { ...flags, env: config.envName };
+
   let rollout: ServerDeployment | undefined;
   let serverContext = ctx;
   const serverLines: string[] = [];
@@ -82,9 +88,6 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
     if (gather) serverContext = { ...ctx, out: { ...ctx.out, out: (l) => serverLines.push(l) } };
     rollout = await prepareServerDeploy(serverContext, { platform: flags.platform, env: flags.env, org: flags.org, tag: flags.tag, yes: flags.yes, immediate: flags.immediate });
   }
-  // Asset Storage takes the game's name as it is. A build machine's key may only write assets, and not list games.
-  const known = ctx.env.EXWAVE_API_KEY && config.platform && wanted.every((p) => p === "assets");
-  if (!known) await bindRemote(ctx, config, flags);
   if (wanted.some((p) => p !== "server")) u.info(`Deploying to ${targetName(config)}`);
   let files: AssetsDeployment | undefined;
   const assetLines: string[] = [];
@@ -130,7 +133,7 @@ export interface GameLogsFlags extends TaskFlags {
  */
 export async function gameLogs(ctx: Context, flags: GameLogsFlags): Promise<void> {
   const config = loadConfig(ctx.cwd, ctx.env, { platform: flags.platform, envName: flags.env });
-  await bindRemote(ctx, config, flags, undefined);
+  await bindRemote(ctx, config, flags);
   const key = config.logsApiKey ?? config.apiKey;
   if (!key) throw new CliError("No API key. Run exwave login, or set EXWAVE_API_KEY (logs: read).", EXIT.auth);
   const client = new LogsApi(config.apiUrl, key, config.platform!, ctx.fetch);
@@ -179,7 +182,7 @@ interface Database {
 /** The database a db command acts on: the one named, the game's only one, or the one picked. */
 async function pickDatabase(ctx: Context, flags: TaskFlags, id: string | undefined): Promise<{ db: Database; config: Config }> {
   const config = loadConfig(ctx.cwd, ctx.env, { platform: flags.platform, envName: flags.env });
-  await bindRemote(ctx, config, flags, undefined);
+  await bindRemote(ctx, config, flags);
   if (id) return { db: { id }, config };
   const client = new ApiClient(ctx.apiUrl, config.apiKey!, ctx.fetch);
   const dbs = await client.all<Database>("platforms.postgresql.list", { path: { platform: config.platform! } }, "Listing databases");
@@ -270,10 +273,10 @@ export async function db(ctx: Context, argv: string[], flags: DbFlags): Promise<
   switch (command) {
     case "open": {
       const { db: database, config } = await pickDatabase(ctx, flags, id);
-      const found = await findPlatform(ctx, config.platform!);
-      const org = found.account ? (await found.account.organization()).slug : undefined;
+      const { account, slug } = config.bound!;
+      const org = account ? (await account.organization()).slug : undefined;
       if (!org) throw new CliError("Could not tell which organization the game belongs to. Run exwave login (an API key alone does not say).");
-      const url = `${ctx.nexusUrl}/app/org/${org}/platform/${found.platform.slug}/postgresql/${database.id}/tables`;
+      const url = `${ctx.nexusUrl}/app/org/${org}/platform/${slug}/postgresql/${database.id}/tables`;
       if (ctx.out.json) {
         ctx.out.out(JSON.stringify({ url, database_id: database.id }));
         return EXIT.ok;

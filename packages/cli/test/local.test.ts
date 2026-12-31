@@ -6,27 +6,15 @@ import { b64url, createHandler, devPlayer, Jwks, PAT_AUDIENCE, PAT_ISSUER, route
 import { authServe, planAuthServe } from "../src/commands/auth-serve.js";
 import { planServe } from "../src/commands/serve.js";
 import { loadConfig } from "../src/config.js";
-import { checkAuthMock, checkFunctionsServe, checkLocalReferences } from "../src/local-check.js";
-import { env, type FakeOrg, fakeFetch, fakeNexus, loginFor, P1, P2, project, testContext } from "./helpers.js";
+import { checkAuthMock, checkFunctionsServe } from "../src/local-check.js";
+import { envId, type FakeOrg, fakeFetch, fakeNexus, loginFor, P1, P2, project, testContext } from "./helpers.js";
 
 const refused = (() => Promise.reject(new TypeError("fetch failed"))) as typeof fetch;
 
 describe("local server checks (plan 8)", () => {
   it("warns when the auth mock or functions serve does not answer", async () => {
-    const warnings = await checkLocalReferences(
-      refused,
-      [
-        { kind: "publishable_key", target: "local", platformId: P1, localPort: 4011 },
-        { kind: "publishable_key", target: "local", platformId: P1, localPort: 4011 },
-        { kind: "functions_url", target: "local", platformId: P1 },
-        { kind: "postgresql_url", target: "exwave", platformId: P1 },
-      ],
-      "dev",
-    );
-    expect(warnings).toEqual([
-      "The auth mock on port 4011 is not running, but env dev uses it. Start it with: exwave auth serve --env dev",
-      "exwave functions serve is not running on port 9000, but env dev uses it. Start it with: exwave functions serve --env dev",
-    ]);
+    expect(await checkAuthMock(refused, 4010, P1, "dev")).toBe("The auth mock on port 4010 is not running. Start it with: exwave auth serve --env dev");
+    expect(await checkFunctionsServe(refused, 9000, P1, undefined)).toBe("exwave functions serve is not running on port 9000. Start it with: exwave functions serve");
   });
 
   it("gives up after the timeout", async () => {
@@ -42,7 +30,7 @@ describe("local server checks (plan 8)", () => {
     try {
       expect(await checkAuthMock(fetch, server.port, P2, "dev")).toBeUndefined();
       expect(await checkAuthMock(fetch, server.port, P1, "dev")).toBe(
-        `The auth mock on port ${server.port} serves platform ${P2}, but env dev expects ${P1}. Restart it with: exwave auth serve --env dev`,
+        `The auth mock on port ${server.port} serves platform ${P2}, not ${P1}. Restart it with: exwave auth serve --env dev`,
       );
     } finally {
       await server.close();
@@ -51,7 +39,7 @@ describe("local server checks (plan 8)", () => {
 
   it("checks the platform functions serve runs", async () => {
     const { fetch: f } = fakeFetch(() => Response.json({ platformId: P2 }));
-    expect(await checkFunctionsServe(f, 9000, P1, "dev")).toMatch(/serves platform 2222.*expects 1111/);
+    expect(await checkFunctionsServe(f, 9000, P1, "dev")).toMatch(/serves platform 2222.*not 1111/);
     expect(await checkFunctionsServe(f, 9000, P2, "dev")).toBeUndefined();
   });
 });
@@ -213,92 +201,77 @@ describe("local main worker", () => {
 });
 
 describe("exwave functions serve", () => {
-  const devEnv: FakeOrg = {
+  const studio: FakeOrg = {
     key: "exn_cli",
     org: { id: "org-1", slug: "exwave", name: "Exwave" },
-    platforms: [{ id: P1, slug: "my-game", name: "My Game" }],
-    values: { DATABASE_URL: "postgresql://app@db/x", OWNER_URL: "postgresql://owner@db/x" },
-    envs: [
-      env("dev", {
-        isUserDefault: true,
-        references: [
-          { variableName: "EXWAVE_FUNCTIONS_URL", kind: "functions_url", platform: { id: P1, slug: "my-game" }, target: "local", localPort: 9100 },
-          { variableName: "EXWAVE_PUBLISHABLE_KEY", kind: "publishable_key", platform: { id: P1, slug: "my-game" }, target: "local", localPort: 4020 },
-          { variableName: "OWNER_URL", kind: "postgresql_url", platform: { id: P1, slug: "my-game" }, target: "exwave", postgresqlRole: "owner" },
-          { variableName: "DATABASE_URL", kind: "postgresql_url", platform: { id: P1, slug: "my-game" }, target: "exwave", postgresqlRole: "app" },
-        ],
-      }),
-    ],
+    platforms: [{ id: P1, slug: "my-game", name: "My Game" }, { id: P2, slug: "two", name: "Two" }],
+    envs: { "my-game": ["dev"] },
   };
+  const DEV = envId("my-game", "dev");
 
   function fnProject(): string {
-    const dir = project();
+    const dir = project({ game: "my-game", text: '[run]\nDATABASE_URL = "database_url"\n' });
     mkdirSync(join(dir, "functions", "hello"), { recursive: true });
     writeFileSync(join(dir, "functions", "hello", "index.ts"), "export default () => new Response('hi');");
     return dir;
   }
 
-  it("takes the platform, port, JWKS and database from the env", async () => {
-    const nexus = fakeNexus([devEnv]);
+  /** The network of a test: the fake Nexus, and the auth mock on its default port when it runs. */
+  function setup(mockServes?: string) {
+    const nexus = fakeNexus([studio]);
+    const fetchImpl = (async (u: string, init?: RequestInit) =>
+      String(u).startsWith("http://localhost:4010/") && mockServes ? Response.json({ platform_id: mockServes }) : nexus.fetch(u, init)) as typeof fetch;
     const dir = fnProject();
-    const ctx = testContext({ login: loginFor([devEnv]), cwd: dir, fetch: nexus.fetch });
+    return { dir, calls: nexus.calls, ctx: testContext({ login: loginFor([studio]), cwd: dir, fetch: fetchImpl }) };
+  }
+
+  it("runs for the chosen environment, with its database and the local auth mock", async () => {
+    const { dir, ctx } = setup(DEV);
     const plan = await planServe(ctx, loadConfig(dir, {}));
-    expect(plan.platformId).toBe(P1);
-    expect(plan.port).toBe(9100);
-    expect(plan.jwksUrl).toBe("http://host.docker.internal:4020/orbit/v1/jwks");
-    expect(plan.warnings[0]).toMatch(/auth mock on port 4020 is not running/);
+    expect(plan).toMatchObject({ platformId: DEV, target: "my-game, environment dev", port: 9000, jwksUrl: "http://host.docker.internal:4010/orbit/v1/jwks", warnings: [] });
     const args = plan.runner.args.join(" ");
-    expect(args).toContain("-p 127.0.0.1:9100:9000");
-    expect(args).toContain(`EXWAVE_PLATFORM_ID=${P1}`);
-    expect(args).toContain('EXWAVE_DEV_SECRETS={"EXWAVE_DATABASE_URL":"postgresql://app@db/x"}');
+    expect(args).toContain("-p 127.0.0.1:9000:9000");
+    expect(args).toContain(`EXWAVE_PLATFORM_ID=${DEV}`);
+    expect(args).toContain('EXWAVE_DEV_SECRETS={"EXWAVE_DATABASE_URL":"postgresql://app@db/my-game--dev"}');
     if (process.platform === "linux") expect(args).toContain("--add-host host.docker.internal:host-gateway");
-    expect(nexus.calls.find((c) => c.url.endsWith("/resolve"))!.body).toMatchObject({ command: "functions serve" });
   });
 
   it("lets .env.local and flags win, and works without a login", async () => {
-    const dir = fnProject();
+    const { dir, ctx, calls } = setup();
     writeFileSync(join(dir, ".env.local"), "EXWAVE_DATABASE_URL=postgresql://local/x\nEXWAVE_PLATFORM_ID=nope\nSTEAM=1\n");
-    const nexus = fakeNexus([devEnv]);
-    const ctx = testContext({ login: loginFor([devEnv]), cwd: dir, fetch: nexus.fetch });
-    const plan = await planServe(ctx, loadConfig(dir, {}), { port: 9300, platform: P2 });
-    expect(plan.platformId).toBe(P2);
-    expect(plan.port).toBe(9300);
-    expect(plan.jwksUrl).toBe("https://auth.test/orbit/v1/jwks");
+    const flags = { port: 9300, platform: "two" };
+    const plan = await planServe(ctx, loadConfig(dir, {}, flags), flags);
+    expect(plan).toMatchObject({ platformId: P2, port: 9300, jwksUrl: "https://auth.test/orbit/v1/jwks" });
     expect(plan.secretNames.sort()).toEqual(["EXWAVE_DATABASE_URL", "STEAM"]);
-    expect(nexus.calls.some((c) => c.url.endsWith("/resolve"))).toBe(false);
+    expect(calls.some((c) => c.url.includes("/services"))).toBe(false);
 
     const anonymous = testContext({ cwd: dir });
-    const old = await planServe(anonymous, loadConfig(join(dir), { EXWAVE_PLATFORM: P1 }));
-    expect(old.platformId).toBe(P1);
-    expect(old.port).toBe(9000);
+    expect(await planServe(anonymous, loadConfig(dir, { EXWAVE_PLATFORM: P1 }))).toMatchObject({ platformId: P1, port: 9000 });
+    const none = await planServe(anonymous, loadConfig(dir, {}));
+    expect(none.platformId).toBe("00000000-0000-0000-0000-000000000000");
+    expect(anonymous.out.errors.join("\n")).toMatch(/Going on without the game/);
   });
 });
 
 describe("exwave auth serve", () => {
-  const authEnv: FakeOrg = {
+  const studio: FakeOrg = {
     key: "exn_cli",
     org: { id: "org-1", slug: "exwave", name: "Exwave" },
     platforms: [{ id: P1, slug: "my-game", name: "My Game" }, { id: P2, slug: "two", name: "Two" }],
-    envs: [
-      env("dev", {
-        isUserDefault: true,
-        references: [
-          { variableName: "VITE_EXWAVE_PUBLISHABLE_KEY", kind: "publishable_key", platform: { id: P1, slug: "my-game" }, target: "local", localPort: 4030 },
-          { variableName: "EXWAVE_PUBLISHABLE_KEY", kind: "publishable_key", platform: { id: P2, slug: "two" }, target: "exwave" },
-        ],
-      }),
-    ],
+    envs: { "my-game": ["dev"] },
   };
+  const DEV = envId("my-game", "dev");
+  const inProject = () => testContext({ login: loginFor([studio]), fetch: fakeNexus([studio]).fetch, cwd: project({ game: "my-game", text: '[run]\nVITE_KEY = "publishable_key"\n' }) });
 
-  it("takes the platform and port from the env's local reference, or the flags", async () => {
-    const ctx = testContext({ login: loginFor([authEnv]), fetch: fakeNexus([authEnv]).fetch });
-    expect(await planAuthServe(ctx, {})).toMatchObject({ platformId: P1, port: 4030, variables: ["VITE_EXWAVE_PUBLISHABLE_KEY"] });
-    expect(await planAuthServe(ctx, { platform: "two", port: 4999 })).toMatchObject({ platformId: P2, port: 4999 });
+  it("takes the chosen environment, or the flags, and works without a game", async () => {
+    expect(await planAuthServe(inProject(), {})).toEqual({ platformId: DEV, port: 4010, target: "my-game, environment dev", variables: ["VITE_KEY"] });
+    expect(await planAuthServe(inProject(), { env: "production" })).toMatchObject({ platformId: P1 });
+    expect(await planAuthServe(inProject(), { platform: "two", port: 4999 })).toMatchObject({ platformId: P2, port: 4999 });
     expect(await planAuthServe(testContext(), {})).toMatchObject({ platformId: undefined, port: 4010 });
   });
 
   it("starts the mock for that platform and prints its publishable key", async () => {
-    const ctx = testContext({ login: loginFor([authEnv]), fetch: fakeNexus([authEnv]).fetch });
+    const ctx = inProject();
     const stop = new AbortController();
     let ready: { port: number; platformId: string; publishableKey: string } | undefined;
     const done = authServe(ctx, {
@@ -310,8 +283,8 @@ describe("exwave auth serve", () => {
       },
     });
     expect(await done).toBe(0);
-    expect(ready!.platformId).toBe(P1);
+    expect(ready!.platformId).toBe(DEV);
     expect(ctx.out.lines.join("\n")).toContain(ready!.publishableKey);
-    expect(ctx.out.errors.join("\n")).toContain("VITE_EXWAVE_PUBLISHABLE_KEY");
+    expect(ctx.out.errors.join("\n")).toContain("exwave run --local sets it as VITE_KEY");
   });
 });

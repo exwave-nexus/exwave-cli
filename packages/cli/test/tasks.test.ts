@@ -4,7 +4,19 @@ import { describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
 import { digestOf } from "../src/commands/bundle.js";
 import { db, deployTask, gameLogs } from "../src/commands/tasks.js";
-import { fakeFetch, type FakeOrg, fakeNexus, loginFor, P1, scriptedPrompt, testContext } from "./helpers.js";
+import { fakeFetch as answer, onlyProduction, type Call, type FakeOrg, fakeNexus, loginFor, P1, scriptedPrompt, testContext } from "./helpers.js";
+
+/** The game has production only; `calls` leaves out the look at its environments. */
+const fakeFetch = (respond: (c: Call) => Response | Promise<Response>) => {
+  const calls: Call[] = [];
+  const { fetch } = answer((c) => {
+    const envs = onlyProduction(c);
+    if (envs) return envs;
+    calls.push(c);
+    return respond(c);
+  });
+  return { fetch, calls };
+};
 
 const KEY = { EXWAVE_API_KEY: "exn_ci" };
 const bytes = new TextEncoder().encode("eszip");
@@ -24,6 +36,7 @@ describe("exwave deploy", () => {
   it("deploys the declared functions live", async () => {
     const ctx = game(`game = "${P1}"\n[functions]\nfolder = "functions"\n`, ["a", "b"]);
     const { fetch, calls } = fakeFetch(() => Response.json({ id: "d", version: 1, digest: digestOf(bytes), active: true }, { status: 201 }));
+    ctx.fetch = fetch;
     await deployTask(ctx, [], { sourceVersion: "v1" }, { bundler, fetchImpl: fetch });
     expect(calls.filter((c) => c.method === "POST").map((c) => c.url)).toEqual([`https://api.exwave.net/v1/platforms/${P1}/functions/a/deployments`, `https://api.exwave.net/v1/platforms/${P1}/functions/b/deployments`]);
     expect(ctx.out.errors.join("\n")).toMatch(new RegExp(`\\* Deploying to ${P1}`));
@@ -34,6 +47,7 @@ describe("exwave deploy", () => {
     const ctx = game(`game = "${P1}"\n[functions]\nfolder = "functions"\n[server]\nfleet = "main"\n`, ["a"]);
     ctx.docker = async () => ({ code: 1, output: "Cannot connect to the Docker daemon" });
     const { fetch, calls } = fakeFetch(() => Response.json({}));
+    ctx.fetch = fetch;
     await expect(deployTask(ctx, [], { yes: true }, { bundler, fetchImpl: fetch })).rejects.toThrow(/Docker is not running/);
     expect(calls).toEqual([]);
   });

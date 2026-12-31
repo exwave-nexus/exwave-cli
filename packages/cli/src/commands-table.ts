@@ -23,17 +23,17 @@ export const AREAS: { name: string; title: string }[] = [
   { name: "logs", title: "Exwave Logs" },
   { name: "assets", title: "Asset Storage: versions, what is live, game files, usage" },
   { name: "player-files", title: "Cloud saves: the files of your players, their folders and usage" },
-  { name: "game-servers", title: "Game Servers: fleets, rollouts, instances, images, shards" },
+  { name: "game-servers", title: "Game Servers: fleets, rollouts, instances, variables, images, shards" },
   { name: "byos", title: "Bring your own servers: servers and enrollments" },
   { name: "exports", title: "Data exports: a copy of a platform's databases and files" },
   { name: "billing", title: "Billing: plan, credits, invoices" },
-  { name: "env", title: "Environments" },
   { name: "org", title: "Your organization" },
   { name: "me", title: "You" },
 ];
 
 /** Titles of the second-level groups, for `exwave api <area> --help`. */
 export const GROUPS: Record<string, string> = {
+  "platforms environments": "The environments of a game (exwave env lists, creates and deletes them)",
   "auth settings": "Managed auth settings",
   "auth emails": "Player emails",
   "auth branding": "Email branding",
@@ -62,6 +62,8 @@ export const GROUPS: Record<string, string> = {
   "game-servers fleets": "Fleets",
   "game-servers fleets rollouts": "Rollouts",
   "game-servers instances": "Running game servers",
+  "game-servers variables": "Variables of a sheet",
+  "game-servers variable-sheets": "Variable sheets",
   "game-servers images": "Images",
   "game-servers shards": "Shards",
   "byos servers": "Your servers",
@@ -72,9 +74,7 @@ export const GROUPS: Record<string, string> = {
   "billing overage-cap": "Weekly overage limit",
   "org business-details": "Business details",
   "org cli-logins": "CLI logins",
-  "org default-env": "Default environment",
   "me cli-logins": "Your CLI logins",
-  "me default-env": "Your default environment",
 };
 
 const c = (words: string, op: string, extra: Omit<CommandEntry, "words" | "op"> = {}): CommandEntry => ({
@@ -89,6 +89,8 @@ export const COMMANDS: CommandEntry[] = [
   c("platforms create", "platforms.create"),
   c("platforms setup", "platforms.setup"),
   c("platforms services", "platforms.services.get"),
+  c("platforms connection", "platforms.connection.get"),
+  c("platforms environments get", "platforms.environments.get"),
   c("platforms deletion", "platforms.deletion.inspect"),
   c("platforms delete", "platforms.delete", { confirm: true }),
 
@@ -217,6 +219,13 @@ export const COMMANDS: CommandEntry[] = [
   c("game-servers instances get", "platforms.instances.get"),
   c("game-servers instances logs", "platforms.instances.logs.list"),
   c("game-servers instances stop", "platforms.instances.stop", { confirm: true }),
+  c("game-servers variables list", "platforms.variables.list"),
+  c("game-servers variables set", "platforms.variables.set"),
+  c("game-servers variables delete", "platforms.variables.delete", { confirm: true }),
+  c("game-servers variable-sheets list", "platforms.variable_sheets.list"),
+  c("game-servers variable-sheets create", "platforms.variable_sheets.create"),
+  c("game-servers variable-sheets update", "platforms.variable_sheets.update"),
+  c("game-servers variable-sheets delete", "platforms.variable_sheets.delete", { confirm: true }),
   c("game-servers images list", "platforms.images.list"),
   c("game-servers shards list", "platforms.shards.list"),
   c("game-servers shards create", "platforms.shards.create"),
@@ -256,20 +265,11 @@ export const COMMANDS: CommandEntry[] = [
   c("billing portal", "platforms.billing.portal_sessions.create"),
   c("billing setup", "platforms.billing.setup_sessions.create"),
 
-  // exwave api env (list, show and write are hand-written)
-  c("env get", "environments.get"),
-  c("env create", "environments.create"),
-  c("env update", "environments.update"),
-  c("env delete", "environments.delete", { confirm: true }),
-  c("env resolve", "cli.environments.resolve"),
-
   // exwave api org
   c("org business-details get", "organization.business_details.get"),
   c("org business-details save", "organization.business_details.save"),
   c("org cli-logins list", "organization.cli_logins.list"),
   c("org cli-logins revoke", "organization.cli_logins.revoke", { confirm: true }),
-  c("org default-env set", "organization.default_environment.set"),
-  c("org default-env clear", "organization.default_environment.clear"),
   c("org deletion", "organization.deletion.inspect"),
   c("org delete", "organization.delete", { confirm: true }),
 
@@ -277,8 +277,6 @@ export const COMMANDS: CommandEntry[] = [
   c("me get", "cli.me"),
   c("me cli-logins list", "me.cli_logins.list"),
   c("me cli-logins sign-out", "me.cli_logins.sign_out"),
-  c("me default-env set", "me.default_environment.set"),
-  c("me default-env clear", "me.default_environment.clear"),
 ];
 
 /**
@@ -287,7 +285,7 @@ export const COMMANDS: CommandEntry[] = [
  */
 export const HAND_SUBCOMMANDS: Record<string, (string | undefined)[]> = {
   functions: ["new", "serve", "deploy", "list", "ls", "deployments", "rollback", "delete", "secrets", "logs", "ci"],
-  env: [undefined, "list", "ls", "show", "write"],
+  env: [undefined, "list", "ls", "create", "delete", "write"],
   auth: ["serve"],
   assets: ["add", "tag", "push", "pull", "merge", "resolve", "ls", "list", "publish"],
 };
@@ -304,7 +302,9 @@ export const HAND_WRITTEN: Record<string, string> = {
   "functions.secrets.list": "exwave functions secrets list",
   "functions.secrets.set": "exwave functions secrets set",
   "functions.secrets.delete": "exwave functions secrets unset",
-  "cli.environments.list": "exwave env list",
+  "platforms.environments.list": "exwave env list",
+  "platforms.environments.create": "exwave env create",
+  "platforms.environments.delete": "exwave env delete",
   sign_asset_content_uploads: "exwave assets push",
   complete_asset_contents: "exwave assets push",
   create_asset_version: "exwave assets push",

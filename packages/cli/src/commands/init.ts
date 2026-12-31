@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync 
 import { basename, join, relative, resolve } from "node:path";
 import { ENGINES, findProjectRoot, OLD_PROJECT_FILE, PROJECT_FILE, parseProjectFile } from "../config.js";
 import type { Context } from "../context.js";
-import { accounts, type Account } from "../environments.js";
+import { accounts, type Account } from "../accounts.js";
 import { CliError, EXIT, UsageError } from "../errors.js";
 import type { PlatformSummary } from "../nexus.js";
 import { organizationAccount } from "../remote.js";

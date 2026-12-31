@@ -47,11 +47,12 @@ export function decodeJwtClaims(token: string): Record<string, unknown> | undefi
 export async function exchangeForPlayerToken(ctx: Context, exchange: Exchange): Promise<number> {
   const { flags, label } = exchange;
 
-  // The endpoint takes the platform's UUID. A UUID is used as is (no login needed);
-  // a slug, or no flag, is looked up like other platform commands.
-  const config = loadConfig(ctx.cwd, ctx.env, { platform: flags.platform });
-  if (!(config.platform && UUID.test(config.platform))) {
-    await bindRemote(ctx, config, { platform: flags.platform, env: flags.env, org: flags.org }, "publishable_key");
+  // The endpoint takes the platform's UUID. One that was passed is used as is (no login
+  // needed); everything else is looked up like in other commands.
+  const config = loadConfig(ctx.cwd, ctx.env, { platform: flags.platform, envName: flags.env });
+  const exact = config.platform && UUID.test(config.platform) && config.gameFrom !== "project" && !config.choice;
+  if (!exact) {
+    await bindRemote(ctx, config, flags);
   }
   const platformId = config.platform!.toLowerCase();
 

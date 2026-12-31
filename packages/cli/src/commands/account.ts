@@ -1,6 +1,6 @@
 import type { Context } from "../context.js";
 import { pollDeviceToken, requestDeviceCode } from "../device.js";
-import { accounts, forEachAccount } from "../environments.js";
+import { accounts, forEachAccount } from "../accounts.js";
 import { CliError } from "../errors.js";
 import { NexusApi } from "../nexus.js";
 import { table } from "../output.js";
@@ -44,7 +44,7 @@ export async function logout(ctx: Context): Promise<void> {
         await new NexusApi(ctx.apiUrl, o.key, ctx.fetch).logout();
       } catch (e) {
         // 401: the key is already expired or revoked, which is the goal.
-        if ((e as { status?: number }).status !== 401) failures.push(`${o.slug}: ${(e as Error).message}`);
+        if ((e as CliError).apiError?.status !== 401) failures.push(`${o.slug}: ${(e as Error).message}`);
       }
     }),
   );

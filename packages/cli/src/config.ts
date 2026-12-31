@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse, TomlError } from "smol-toml";
-import { DEFAULT_API_URL, DEFAULT_FUNCTIONS_INVOKE_URL } from "./constants.js";
+import { DEFAULT_API_URL, DEFAULT_FUNCTIONS_INVOKE_URL, UUID, VARIABLE_NAME } from "./constants.js";
+import type { Account } from "./accounts.js";
 import { CliError, EXIT } from "./errors.js";
 import { readProjectEnv } from "./project.js";
 
@@ -23,15 +24,21 @@ export interface ProjectFile {
   /** Who may download the files of each tag. Goes to the service as written. */
   access?: Record<string, unknown>;
   server?: { build?: string; dockerfile?: string; fleet?: string };
+  /** The variables of `exwave run`: a name, and which value of the chosen environment it gets. */
+  run?: Record<string, RunValue>;
   /** Per-env overrides: only the game, the access rules and the server fleet may differ. */
   envs?: Record<string, { game?: string; access?: Record<string, unknown>; server?: { fleet?: string } }>;
 }
+
+/** What `[run]` can give an app. */
+export const RUN_VALUES = ["publishable_key", "functions_url", "database_url"] as const;
+export type RunValue = (typeof RUN_VALUES)[number];
 
 export const ENGINES = ["unity", "unreal", "godot", "other"] as const;
 
 /** The keys each table allows, for the unknown-key check. What is in an "open" table is checked by Exwave, not here. */
 const SHAPE: Record<string, Record<string, "string" | "strings" | "table" | "open">> = {
-  "": { game: "string", engine: "string", functions: "table", assets: "table", access: "open", server: "table", envs: "table" },
+  "": { game: "string", engine: "string", functions: "table", assets: "table", access: "open", server: "table", run: "open", envs: "table" },
   functions: { folder: "string" },
   assets: { folder: "string", folders: "strings", manifest: "string", tags: "open" },
   server: { build: "string", dockerfile: "string", fleet: "string" },
@@ -77,6 +84,10 @@ export function parseProjectFile(text: string, file = PROJECT_FILE): ProjectFile
   if (project.assets?.folder !== undefined && project.assets.folders !== undefined) {
     throw new CliError(`${file}: [assets] has both folder and folders. Keep one of them.`, EXIT.usage);
   }
+  for (const [name, value] of Object.entries(project.run ?? {})) {
+    if (!VARIABLE_NAME.test(name)) throw new CliError(`${file}: "${name}" in [run] cannot be a variable's name: use capital letters, digits and _.`, EXIT.usage);
+    if (!RUN_VALUES.includes(value)) throw new CliError(`${file}: run.${name} must be one of ${RUN_VALUES.map((v) => `"${v}"`).join(", ")}. [run] holds no other values: set those in your own .env file.`, EXIT.usage);
+  }
   return project;
 }
 
@@ -117,8 +128,14 @@ export interface Config {
   platform: string | undefined;
   /** The game as the person named it, for messages. */
   game: string | undefined;
-  /** The env known without asking Nexus: --env, EXWAVE_ENV or exwave use. */
+  /** Where the game came from: `--game`, EXWAVE_GAME, `[envs.<name>].game`, or the top-level `game`. */
+  gameFrom: GameSource | undefined;
+  /** The environment somebody chose, before bindRemote looks it up. */
+  choice: EnvironmentChoice | undefined;
+  /** The environment's name: the chosen one, then the one bindRemote found. */
   envName: string | undefined;
+  /** What bindRemote found. */
+  bound?: Bound;
   apiKey: string | undefined;
   logsApiKey: string | undefined;
   /** https://api.exwave.net, or EXWAVE_API_URL. */
@@ -126,20 +143,44 @@ export interface Config {
   invokeUrl: string;
 }
 
+export type GameSource = "flag" | "variable" | "envs" | "project";
+
+export interface EnvironmentChoice {
+  name: string;
+  from: "--env" | "EXWAVE_ENV" | "exwave use";
+}
+
+export interface Bound {
+  /** The game's ID and slug as far as they are known. */
+  game: { id: string; slug: string; name: string };
+  /** The game's or environment's own slug, for addresses in Nexus. */
+  slug: string;
+  /** What to call it in messages: "boss-rush, environment dev". */
+  label: string;
+  account?: Account;
+}
+
 /**
  * The game for this command: `--game` (or `--platform`), EXWAVE_GAME (or EXWAVE_PLATFORM),
- * then the env's `[envs.<name>]` section, then the top-level `game`. The env name here is
- * the one known without asking Nexus: `--env`, EXWAVE_ENV or the project's `exwave use`.
+ * then `[envs.<name>].game` for the chosen environment, then the top-level `game`.
  */
-export function gameFor(project: ProjectFile | undefined, env: NodeJS.ProcessEnv, flags: { platform?: string }, envName?: string): string | undefined {
-  return (
-    flags.platform ||
-    env.EXWAVE_GAME ||
-    env.EXWAVE_PLATFORM ||
-    (envName ? project?.envs?.[envName]?.game : undefined) ||
-    project?.game ||
-    undefined
-  );
+export function gameFor(project: ProjectFile | undefined, env: NodeJS.ProcessEnv, flags: { platform?: string }, envName?: string): { game: string; from: GameSource } | undefined {
+  if (flags.platform) return { game: flags.platform, from: "flag" };
+  const variable = env.EXWAVE_GAME || env.EXWAVE_PLATFORM;
+  if (variable) return { game: variable, from: "variable" };
+  const own = envName ? project?.envs?.[envName]?.game : undefined;
+  if (own) return { game: own, from: "envs" };
+  return project?.game ? { game: project.game, from: "project" } : undefined;
+}
+
+/** `--env`, then EXWAVE_ENV, then `exwave use`, which is about this folder's own game only. */
+function environmentChoice(root: string, project: ProjectFile | undefined, env: NodeJS.ProcessEnv, flags: { platform?: string; envName?: string }): EnvironmentChoice | undefined {
+  if (flags.envName) return { name: flags.envName, from: "--env" };
+  if (env.EXWAVE_ENV) return { name: env.EXWAVE_ENV, from: "EXWAVE_ENV" };
+  const named = flags.platform || env.EXWAVE_GAME || env.EXWAVE_PLATFORM;
+  if (named && (UUID.test(named) || named !== project?.game)) return undefined;
+  const saved = readProjectEnv(root)?.value.environment;
+  return saved ? { name: saved, from: "exwave use" } : undefined;
 }
 
 /**
@@ -147,19 +188,21 @@ export function gameFor(project: ProjectFile | undefined, env: NodeJS.ProcessEnv
  * never land in the repository.
  */
 export function loadConfig(cwd: string, env: NodeJS.ProcessEnv, flags: { platform?: string; envName?: string } = {}): Config {
-  const found = findProjectRoot(cwd);
-  const root = found ?? resolve(cwd);
-  const project = found ? readProjectFile(found) : undefined;
+  const home = findProjectRoot(cwd);
+  const root = home ?? resolve(cwd);
+  const project = home ? readProjectFile(home) : undefined;
   const trim = (u: string) => u.replace(/\/+$/, "");
-  const envName = flags.envName || env.EXWAVE_ENV || readProjectEnv(root)?.value.environment;
-  const game = gameFor(project, env, flags, envName);
+  const choice = environmentChoice(root, project, env, flags);
+  const found = gameFor(project, env, flags, choice?.name);
   return {
     root,
     project,
     functionsDir: join(root, project?.functions?.folder ?? "functions"),
-    platform: game,
-    game,
-    envName,
+    platform: found?.game,
+    game: found?.game,
+    gameFrom: found?.from,
+    choice,
+    envName: choice?.name,
     apiKey: env.EXWAVE_API_KEY,
     logsApiKey: env.EXWAVE_LOGS_API_KEY ?? env.EXWAVE_API_KEY,
     apiUrl: trim(env.EXWAVE_API_URL || DEFAULT_API_URL),

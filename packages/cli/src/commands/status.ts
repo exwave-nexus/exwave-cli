@@ -2,8 +2,8 @@ import { ApiClient } from "../client.js";
 import { loadConfig, PROJECT_FILE } from "../config.js";
 import type { Context } from "../context.js";
 import { CliError } from "../errors.js";
-import { readProjectEnv } from "../project.js";
-import { bindRemote, findPlatform } from "../remote.js";
+import { UUID } from "../constants.js";
+import { bindRemote } from "../remote.js";
 import { ui } from "../ui/print.js";
 
 interface Services {
@@ -62,19 +62,18 @@ export async function status(ctx: Context, flags: { platform?: string; env?: str
   const spin = u.spinner("Reading the game's state");
   let report: StatusReport;
   try {
-    await bindRemote(ctx, config, flags, undefined);
+    await bindRemote(ctx, config, flags);
     if (!config.apiKey) throw new CliError("No API key. Run exwave login, or set EXWAVE_API_KEY.");
     const client = new ApiClient(ctx.apiUrl, config.apiKey, ctx.fetch, ctx.env.EXWAVE_API_KEY ? "Check EXWAVE_API_KEY." : "Run: exwave login");
     const path = { platform: config.platform! };
-    const [found, services, fns, dbs, fleets] = await Promise.allSettled([
-      ctx.env.EXWAVE_API_KEY ? Promise.resolve(undefined) : findPlatform(ctx, config.platform!),
+    const [services, fns, dbs, fleets] = await Promise.allSettled([
       client.json<{ services: Services }>("platforms.services.get", { path }),
       client.all<FunctionItem>("functions.list", { path }),
       client.all<Database>("platforms.postgresql.list", { path }),
       client.all<Fleet>("platforms.fleets.list", { path }),
     ]);
     const value = <T>(r: PromiseSettledResult<T>) => (r.status === "fulfilled" ? r.value : undefined);
-    const platform = value(found)?.platform;
+    const { game } = config.bound!;
     const svc = value(services)?.services;
     const fnList = value(fns);
     const dbList = value(dbs);
@@ -86,8 +85,8 @@ export async function status(ctx: Context, flags: { platform?: string; env?: str
       .sort()
       .at(-1);
     report = {
-      game: { id: config.platform!, slug: platform?.slug ?? config.project?.game ?? config.platform!, name: platform?.name ?? platform?.slug ?? config.platform! },
-      env: flags.env ?? ctx.env.EXWAVE_ENV ?? readProjectEnv(ctx.cwd)?.value.environment ?? null,
+      game: { id: config.platform!, slug: UUID.test(game.slug) ? (config.project?.game ?? game.slug) : game.slug, name: game.name },
+      env: config.envName ?? null,
       project_file: config.project ? `${config.root}/${PROJECT_FILE}` : null,
       sign_in: { state: svc?.auth.state ?? "unknown" },
       database: { state: db?.state ?? svc?.postgresql.state ?? "unknown", id: db?.id ?? svc?.postgresql.database_id ?? null, mongodb: db ? Boolean(db.mongodb?.enabled) : null },
@@ -110,7 +109,7 @@ export async function status(ctx: Context, flags: { platform?: string; env?: str
   const words = (state: string) => (state === "ready" ? "ready" : state === "missing" ? c.dim("not set up") : c.yellow(state === "unknown" ? "unknown (no answer, or no permission)" : state));
   const row = (label: string, state: string, text: string) => ctx.out.out(`  ${mark(state)} ${label.padEnd(10)} ${text}`);
 
-  ctx.out.out(`${c.bold(report.game.name)} ${c.dim(`(${report.game.slug})`)}${report.env ? `  env ${report.env}` : ""}`);
+  ctx.out.out(`${c.bold(report.game.name)} ${c.dim(`(${report.game.slug})`)}${report.env ? `  environment ${report.env}` : ""}`);
   ctx.out.out("");
   row("Sign-in", report.sign_in.state, words(report.sign_in.state));
   const dbState = report.database.id ? (report.database.state === "ready" || report.database.state === "active" ? "ready" : report.database.state) : "missing";

@@ -14,6 +14,7 @@ import { type Config, loadConfig, PROJECT_FILE } from "../config.js";
 import type { Context } from "../context.js";
 import { CliError, EXIT, UsageError } from "../errors.js";
 import { printJson, table } from "../output.js";
+import { isProduction } from "../environments.js";
 import { bindRemote } from "../remote.js";
 import { ui } from "../ui/print.js";
 import { targetName, type TaskFlags } from "./target.js";
@@ -89,7 +90,7 @@ const total = (files: { size: number }[]) => files.reduce((sum, f) => sum + f.si
 
 async function openStore(ctx: Context, config: Config, flags: AssetsFlags): Promise<AssetStore> {
   // The routes take the game's slug, so a key from outside needs no lookup, which it may not be allowed.
-  if (!ctx.env.EXWAVE_API_KEY || !config.platform) await bindRemote(ctx, config, flags);
+  await bindRemote(ctx, config, flags, { asWritten: Boolean(ctx.env.EXWAVE_API_KEY) });
   if (!config.apiKey) throw new CliError("No API key. Run exwave login, or set EXWAVE_API_KEY.", EXIT.auth);
   const client = new ApiClient(ctx.apiUrl, config.apiKey, ctx.fetch, ctx.env.EXWAVE_API_KEY ? "Check EXWAVE_API_KEY." : "Run: exwave login");
   return new AssetStore(client, config.platform!, ctx.fetch, ctx.sleep);
@@ -107,9 +108,13 @@ async function forAdmins<T>(ctx: Context, what: string, instead: string, work: P
 }
 
 /** Turns Asset Storage on the first time: the location cannot change later, so the person picks it. */
-async function ensureStorage(ctx: Context, store: AssetStore, flags: AssetsFlags): Promise<Storage> {
+async function ensureStorage(ctx: Context, config: Config, store: AssetStore, flags: AssetsFlags): Promise<Storage> {
   const storage = await store.storage();
   if (storage) return storage;
+  // Storage belongs to the game, so only production can turn it on. [envs.dev].game is that game's production.
+  if (config.gameFrom !== "envs" && !isProduction(config)) {
+    throw new CliError(`${config.game} does not use Asset Storage yet. Turn it on once, for all its environments: exwave assets push --env production. That sends your files, and makes nothing live.`, EXIT.conflict);
+  }
   let location = flags.location;
   if (location && !LOCATIONS.some((l) => l.id === location)) throw new UsageError(`--location must be fr or eu, not "${location}".`);
   if (!location) {
@@ -295,7 +300,7 @@ async function push(ctx: Context, flags: AssetsFlags): Promise<void> {
     showChanges(ctx, s);
     return u.info(`Would send ${count(missing.files)} (${formatBytes(missing.bytes)}). Nothing was changed.`);
   }
-  await ensureStorage(ctx, store, flags);
+  await ensureStorage(ctx, p.config, store, flags);
   const { version, sent } = await send(ctx, store, s, flags);
   if (ctx.out.json) printJson(ctx.out, { version: version.number, name: version.name ?? null, files: version.file_count, bytes: version.total_bytes, sent: sent.length, sent_bytes: total(sent) });
 }
@@ -588,7 +593,7 @@ async function add(ctx: Context, given: string[], flags: AssetsFlags): Promise<v
 
   // The first push works at once when the game's storage is on. Marking a folder works without a network too.
   try {
-    await ensureStorage(ctx, await openStore(ctx, p.config, flags), flags);
+    await ensureStorage(ctx, p.config, await openStore(ctx, p.config, flags), flags);
   } catch (e) {
     if (!(e instanceof CliError) || (e instanceof UsageError && flags.location)) throw e;
     u.warn(`Asset Storage is not ready yet: ${e.message}`);
@@ -796,7 +801,7 @@ export async function prepareAssetsDeploy(ctx: Context, flags: AssetsFlags): Pro
   // Without the folders there is only what the project says: the same as on a build machine.
   const build = Boolean(ctx.env.CI) || hasNoFolders(p, w.state);
   const s = build ? undefined : await readChanges(ctx, w, flags);
-  if (!flags.dryRun) await ensureStorage(ctx, store, flags);
+  if (!flags.dryRun) await ensureStorage(ctx, p.config, store, flags);
   else if (!(await store.storage())) throw new CliError("This game does not use Asset Storage yet, so there is nothing live to compare with. To see what would be sent: exwave assets push --dry-run", EXIT.notFound);
   const unsent = s && (s.change.files.length + s.change.removed.length > 0 || s.change.replace !== undefined || flags.name !== undefined);
   if (unsent && !flags.dryRun) await send(ctx, store, s, flags);

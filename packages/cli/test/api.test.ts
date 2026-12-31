@@ -284,7 +284,7 @@ describe("command tree", () => {
   });
 
   it("points the old top-level API commands to exwave api", async () => {
-    for (const argv of [["platforms", "list"], ["auth", "players", "list"], ["functions", "get", "hello"], ["env", "get", "dev"], ["logs", "query"]]) {
+    for (const argv of [["platforms", "list"], ["auth", "players", "list"], ["functions", "get", "hello"], ["logs", "query"]]) {
       const r = await run(argv);
       expect(r.code).toBe(2);
       expect(r.out.errors.join("\n")).toContain(`moved to "exwave api ${argv.join(" ")}"`);
@@ -293,7 +293,7 @@ describe("command tree", () => {
   });
 
   it("gives every command a service first, and no command the words of a group", () => {
-    const services = new Set(["platforms", "auth", "postgres", "functions", "logs", "assets", "player-files", "game-servers", "byos", "exports", "billing", "env", "org", "me"]);
+    const services = new Set(["platforms", "auth", "postgres", "functions", "logs", "assets", "player-files", "game-servers", "byos", "exports", "billing", "org", "me"]);
     const names = COMMANDS.map((c) => c.words.join(" "));
     for (const c of COMMANDS) expect(services).toContain(c.words[0]);
     for (const n of names) expect(names.some((m) => m.startsWith(`${n} `))).toBe(false);

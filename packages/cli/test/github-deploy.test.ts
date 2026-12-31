@@ -141,14 +141,14 @@ describe("functions deploy on GitHub", () => {
 });
 
 /** A stand-in for edge-runtime. It refuses or fattens a build that sees package.json, as `mode` says. */
-function fakeRuntime(mode: "unlisted" | "too-big" | "broken"): string {
+function fakeRuntime(mode: "unlisted" | "too-big" | "broken", then = `printf small > "$5"`): string {
   const path = join(tempDir(), "edge-runtime");
   const failing = {
     unlisted: `echo "Could not find a matching package for 'npm:x' in the node_modules directory" >&2; exit 1`,
     "too-big": `head -c 22000000 /dev/zero > "$5"; exit 0`,
     broken: `echo "syntax error in index.ts" >&2; exit 1`,
   }[mode];
-  writeFileSync(path, `#!/bin/sh\nif [ -z "$DENO_NO_PACKAGE_JSON" ]; then ${failing}; fi\nprintf small > "$5"\n`);
+  writeFileSync(path, `#!/bin/sh\nif [ -z "$DENO_NO_PACKAGE_JSON" ]; then ${failing}; fi\n${then}\n`);
   chmodSync(path, 0o755);
   return path;
 }
@@ -168,6 +168,15 @@ describe.skipIf(process.platform === "win32")("bundling next to a package.json",
     const dir = withFunctions(["a"]);
     writeFileSync(join(dir, "package.json"), "{}");
     await expect(bundleFunction(loadConfig(dir, {}), "a", { ...process.env, EXWAVE_EDGE_RUNTIME_BIN: fakeRuntime("broken") })).rejects.toThrow(/syntax error in index.ts\nBundling a failed/);
+  });
+
+  it("names the real problem when the second build fails too", async () => {
+    const dir = withFunctions(["a"]);
+    writeFileSync(join(dir, "package.json"), "{}");
+    const env = { ...process.env, EXWAVE_EDGE_RUNTIME_BIN: fakeRuntime("unlisted", `echo "Module not found missing.ts" >&2; exit 1`) };
+    const error = await bundleFunction(loadConfig(dir, {}), "a", env).then(String, String);
+    expect(error).toMatch(/Module not found missing.ts\nBundling a failed/);
+    expect(error).not.toContain("matching package");
   });
 });
 

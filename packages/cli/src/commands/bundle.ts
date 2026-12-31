@@ -103,8 +103,8 @@ export async function bundleFunction(config: Config, name: string, env: NodeJS.P
           'Import packages as "npm:<package>@<version>", or install only what the functions need (for example npm ci --omit=dev).',
       );
     }
-    // The first error is the useful one: it names the package to add to package.json.
-    throw new CliError(`${first.output.trimEnd()}\nBundling ${name} failed (exit ${first.code}).`);
+    // After a second build, its error is the one to fix: a package that is not listed is allowed.
+    throw new CliError(`${last.output.trimEnd()}\nBundling ${name} failed (exit ${last.code}).`);
   }
   const bytes = new Uint8Array(readFileSync(output));
   if (bytes.byteLength > MAX_BUNDLE_BYTES) throw new CliError(`${name}'s bundle is ${mib(bytes.byteLength)}; the limit is 20 MiB.`);

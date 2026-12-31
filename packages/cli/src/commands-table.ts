@@ -45,7 +45,7 @@ export const GROUPS: Record<string, string> = {
   "auth providers": "External sign-in providers",
   "auth tokens": "Player access tokens",
   "functions deployments": "Function deployments",
-  "functions secrets": "Function secrets",
+  "functions secrets": "Secrets that every function of a platform reads (use variables instead)",
   "postgres objects": "JSON objects",
   "postgres objects fields": "JSON object fields",
   "logs labels": "Log labels",
@@ -63,7 +63,7 @@ export const GROUPS: Record<string, string> = {
   "game-servers fleets": "Fleets",
   "game-servers fleets rollouts": "Rollouts",
   "game-servers instances": "Running game servers",
-  "game-servers variables": "Variables of a sheet",
+  "game-servers variables": "Variables of game servers and functions, in sheets",
   "game-servers variable-sheets": "Variable sheets",
   "game-servers images": "Images",
   "game-servers shards": "Shards",
@@ -147,12 +147,15 @@ export const COMMANDS: CommandEntry[] = [
   c("postgres objects fields delete", "platforms.postgresql.objects.fields.delete", { confirm: true }),
   c("postgres objects fields usage", "platforms.postgresql.objects.fields.usage"),
 
-  // exwave api functions (new, serve, deploy, list, rollback, delete, logs, secrets and
+  // exwave api functions (new, serve, deploy, list, redeploy, rollback, delete, logs and
   // `deployments <name>` are hand-written in cli.ts)
   c("functions get", "functions.get"),
   c("functions update", "functions.update"),
   c("functions overview", "functions.overview.get"),
   c("functions deployments get", "functions.deployments.get"),
+  c("functions secrets list", "functions.secrets.list"),
+  c("functions secrets set", "functions.secrets.set"),
+  c("functions secrets delete", "functions.secrets.delete", { confirm: true }),
 
   // exwave api logs
   c("logs query", "logs_query"),
@@ -288,7 +291,7 @@ export const COMMANDS: CommandEntry[] = [
  * `undefined` is the area alone (`exwave env` lists envs).
  */
 export const HAND_SUBCOMMANDS: Record<string, (string | undefined)[]> = {
-  functions: ["new", "serve", "deploy", "list", "ls", "deployments", "rollback", "delete", "secrets", "logs", "ci"],
+  functions: ["new", "serve", "deploy", "redeploy", "list", "ls", "deployments", "rollback", "delete", "secrets", "logs", "ci"],
   env: [undefined, "list", "ls", "create", "delete", "write"],
   auth: ["serve"],
   assets: ["add", "tag", "push", "pull", "merge", "resolve", "ls", "list", "publish"],
@@ -303,9 +306,7 @@ export const HAND_WRITTEN: Record<string, string> = {
   "functions.deployments.list": "exwave functions deployments",
   "functions.deployments.create": "exwave functions deploy",
   "functions.deployments.activate": "exwave functions rollback",
-  "functions.secrets.list": "exwave functions secrets list",
-  "functions.secrets.set": "exwave functions secrets set",
-  "functions.secrets.delete": "exwave functions secrets unset",
+  "functions.redeploy": "exwave functions redeploy",
   "platforms.environments.list": "exwave env list",
   "platforms.environments.create": "exwave env create",
   "platforms.environments.delete": "exwave env delete",

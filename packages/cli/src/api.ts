@@ -26,12 +26,6 @@ export interface Deployment {
   url?: string;
 }
 
-export interface SecretSummary {
-  name?: string;
-  key?: string;
-  updated_at?: string;
-}
-
 /** Exwave Functions' part of the developer API: `/v1/platforms/{platform}/functions/...`. */
 export class FunctionsApi {
   private readonly client: ApiClient;
@@ -84,15 +78,7 @@ export class FunctionsApi {
     await this.client.call("functions.delete", { path: { platform: this.platform, name } }, `Deleting ${name}`);
   }
 
-  listSecrets(): Promise<SecretSummary[]> {
-    return this.client.all("functions.secrets.list", { path: { platform: this.platform } }, "Listing secrets");
-  }
-
-  async setSecret(key: string, value: string): Promise<void> {
-    await this.client.call("functions.secrets.set", { path: { platform: this.platform, key }, body: { value } }, `Setting ${key}`);
-  }
-
-  async unsetSecret(key: string): Promise<void> {
-    await this.client.call("functions.secrets.delete", { path: { platform: this.platform, key } }, `Removing ${key}`);
+  async redeploy(name: string): Promise<void> {
+    await this.client.call("functions.redeploy", { path: { platform: this.platform, name } }, `Redeploying ${name}`);
   }
 }

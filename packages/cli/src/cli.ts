@@ -12,7 +12,7 @@ import { deploy } from "./commands/deploy.js";
 import { envCreate, envDelete, envList, envWrite, runWithEnv, use } from "./commands/env.js";
 import { logs } from "./commands/logs.js";
 import { mcpCommand, offerMcpSetup } from "./mcp/index.js";
-import { deployments, list, remove, rollback, secretsList, secretsSet, secretsUnset } from "./commands/manage.js";
+import { deployments, list, redeploy, remove, rollback } from "./commands/manage.js";
 import { newFunction } from "./commands/new.js";
 import { serve } from "./commands/serve.js";
 import { server, SERVER_HELP } from "./commands/server.js";
@@ -65,7 +65,7 @@ Account and project:
   env write                     Write those values to a dotenv file
 
 Game backend:
-  functions <command>           Exwave Functions: new, serve, deploy, list, logs, secrets… (exwave functions --help)
+  functions <command>           Exwave Functions: new, serve, deploy, redeploy, list, logs… (exwave functions --help)
   auth serve                    Run sign-in on this computer, with test players
 
 Everything else, one command per API operation:
@@ -111,14 +111,12 @@ const TOP_HELP: Record<string, string> = {
   functions deploy [name…] [--folder <path>] [--no-activate] [--source-version <text>]
                                                                  Bundle and deploy (all functions when no name is given); functions
                                                                  that did not change are not sent again
+  functions redeploy <name…>                                     Give them the latest variables of their sheets, on the same code
   functions list                                                 List deployed functions
   functions deployments <name>                                   List a function's versions
   functions rollback <name> [version|id]                         Make an earlier version live (the previous one by default)
   functions delete <name> --yes                                  Delete a function and all its versions
   functions logs <name> [--follow] [--since 1h] [--level error]  Read or follow a function's logs
-  functions secrets list                                         List secret names
-  functions secrets set KEY=VALUE… [--env-file <file>]           Set secrets
-  functions secrets unset KEY…                                   Remove secrets
 
 More, one command per API operation: exwave api functions --help`,
   env: `exwave env: the environments of your game, such as dev next to production
@@ -562,6 +560,11 @@ async function functions(
       if (!v["no-activate"]) await assertBranchDeploys(ctx, config);
       await deploy(config, args, env, out, { activate: !v["no-activate"], sourceVersion: v["source-version"], fetchImpl: ctx.fetch });
       return 0;
+    case "redeploy":
+      need("function name");
+      await remote(true);
+      await redeploy(config, args, out);
+      return 0;
     case "list":
     case "ls":
       await remote();
@@ -580,15 +583,8 @@ async function functions(
       await remote(true);
       await remove(config, need("function name"), Boolean(v.yes), out);
       return 0;
-    case "secrets": {
-      const [sub, ...rest] = args;
-      await remote(sub !== "list" && sub !== "ls");
-      if (sub === "list" || sub === "ls") await secretsList(config, out);
-      else if (sub === "set") await secretsSet(config, rest, v["env-file"], out);
-      else if (sub === "unset" || sub === "rm") await secretsUnset(config, rest, out);
-      else throw new UsageError(`Unknown secrets command "${sub}".`);
-      return 0;
-    }
+    case "secrets":
+      throw new UsageError("Functions take their variables from the sheets of the Variables page: exwave api game-servers variables --help");
     case "logs":
       await remote();
       await logs(config, need("function name"), out, {

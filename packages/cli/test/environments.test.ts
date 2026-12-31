@@ -168,7 +168,7 @@ describe("commands in an environment", () => {
     const prompt = scriptedPrompt([], [false]);
     const { calls, run } = setup(studio(["dev"]), { prompt });
     expect(await run("api", "game-servers", "variables", "delete", "SPEED")).toBe(1);
-    expect(prompt.asked[0]).toBe("Delete a game server variable (SPEED) in boss-rush, environment dev?");
+    expect(prompt.asked[0]).toBe("Delete a variable (SPEED) in boss-rush, environment dev?");
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 

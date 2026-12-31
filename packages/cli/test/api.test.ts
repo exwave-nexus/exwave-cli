@@ -280,7 +280,10 @@ describe("command tree", () => {
     expect(r.code).toBe(2);
     expect(r.out.errors.join("\n")).toMatch(/See: exwave api auth players --help/);
     r = await run(["functions", "--help"]);
-    expect(r.out.lines[0]).toMatch(/functions secrets set KEY=VALUE/);
+    expect(r.out.lines[0]).toMatch(/functions redeploy <name…>/);
+    r = await run(["functions", "secrets", "set", "A=b"]);
+    expect(r.code).toBe(2);
+    expect(r.out.errors.join("\n")).toMatch(/exwave api game-servers variables/);
   });
 
   it("points the old top-level API commands to exwave api", async () => {

@@ -1,4 +1,4 @@
-import { FUNCTION_NAME, MAX_SECRET_BYTES, RESERVED_SECRET_PREFIX, SECRET_KEY } from "./constants.js";
+import { FUNCTION_NAME } from "./constants.js";
 import { CliError } from "./errors.js";
 
 export function assertFunctionName(name: string): void {
@@ -6,23 +6,6 @@ export function assertFunctionName(name: string): void {
     throw new CliError(
       `Invalid function name "${name}". Use lowercase letters, digits and dashes, starting with a letter (at most 63 characters).`,
     );
-  }
-}
-
-export function assertSecretKey(key: string): void {
-  if (!SECRET_KEY.test(key)) {
-    throw new CliError(
-      `Invalid secret name "${key}". Use uppercase letters, digits and underscores, starting with a letter (at most 128 characters).`,
-    );
-  }
-  if (key.startsWith(RESERVED_SECRET_PREFIX)) {
-    throw new CliError(`Secret names starting with ${RESERVED_SECRET_PREFIX} are reserved for Exwave.`);
-  }
-}
-
-export function assertSecretValue(key: string, value: string): void {
-  if (Buffer.byteLength(value, "utf8") > MAX_SECRET_BYTES) {
-    throw new CliError(`Secret ${key} is larger than 32 KiB.`);
   }
 }
 

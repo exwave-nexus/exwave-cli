@@ -6,7 +6,7 @@ import { main } from "../src/cli.js";
 import { digestOf } from "../src/commands/bundle.js";
 import { deploy } from "../src/commands/deploy.js";
 import { logs } from "../src/commands/logs.js";
-import { rollback, secretsSet } from "../src/commands/manage.js";
+import { redeploy, rollback } from "../src/commands/manage.js";
 import { loadConfig, parseProjectFile } from "../src/config.js";
 import { memoryCredentialStore } from "../src/credentials.js";
 import type { Output } from "../src/output.js";
@@ -134,19 +134,18 @@ describe("rollback", () => {
   });
 });
 
-describe("secrets", () => {
-  it("validates names and sends each value", async () => {
-    const dir = project();
-    writeFileSync(join(dir, ".env.prod"), "# comment\nSTEAM_KEY=abc\nexport STRIPE_KEY=\"sk_test\"\n");
-    const { fetch, calls } = fakeFetch(() => new Response(null, { status: 204 }));
-    await secretsSet(loadConfig(dir, env), ["EXTRA=x=y"], join(dir, ".env.prod"), capture(), fetch);
-    expect(calls.map((c) => [c.method, c.url.split(`/v1/platforms/${PLATFORM}/`)[1], c.body])).toEqual([
-      ["PUT", "functions/secrets/STEAM_KEY", '{"value":"abc"}'],
-      ["PUT", "functions/secrets/STRIPE_KEY", '{"value":"sk_test"}'],
-      ["PUT", "functions/secrets/EXTRA", '{"value":"x=y"}'],
+describe("redeploy", () => {
+  it("redeploys each function, and refuses a bad name before any", async () => {
+    const { fetch, calls } = fakeFetch(() => Response.json({}));
+    const out = capture();
+    await redeploy(loadConfig(project(), env), ["hello", "daily"], out, fetch);
+    expect(calls.map((c) => [c.method, c.url.split(`/v1/platforms/${PLATFORM}/`)[1]])).toEqual([
+      ["POST", "functions/hello/redeploy"],
+      ["POST", "functions/daily/redeploy"],
     ]);
-    await expect(secretsSet(loadConfig(dir, env), ["EXWAVE_X=1"], undefined, capture(), fetch)).rejects.toThrow(/reserved/);
-    await expect(secretsSet(loadConfig(dir, env), ["lower=1"], undefined, capture(), fetch)).rejects.toThrow(/Invalid secret/);
+    expect(out.lines[0]).toBe("Redeployed hello, daily with the latest variables.");
+    await expect(redeploy(loadConfig(project(), env), ["hello", "Bad"], out, fetch)).rejects.toThrow(/Invalid function name/);
+    expect(calls).toHaveLength(2);
   });
 });
 

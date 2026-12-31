@@ -1,9 +1,8 @@
-import { readFileSync } from "node:fs";
 import { type Deployment, FunctionsApi } from "../api.js";
 import { type Config, requireRemote } from "../config.js";
 import { CliError } from "../errors.js";
 import { type Output, printJson, table } from "../output.js";
-import { assertFunctionName, assertSecretKey, assertSecretValue, parseDotenv } from "../validate.js";
+import { assertFunctionName } from "../validate.js";
 
 function api(config: Config, fetchImpl?: typeof fetch): FunctionsApi {
   const { platform, apiKey } = requireRemote(config);
@@ -62,39 +61,11 @@ export async function remove(config: Config, name: string, yes: boolean, out: Ou
   out.out(`Deleted ${name}.`);
 }
 
-export async function secretsList(config: Config, out: Output, fetchImpl?: typeof fetch): Promise<void> {
-  const secrets = await api(config, fetchImpl).listSecrets();
-  if (out.json) return printJson(out, { data: secrets });
-  if (secrets.length === 0) return out.out("No secrets set.");
-  out.out(table([["NAME", "UPDATED"], ...secrets.map((s) => [s.key ?? s.name ?? "", s.updated_at ?? ""])]).join("\n"));
-}
-
-/** `exwave functions secrets set KEY=VALUE… [--env-file .env.production]`. */
-export async function secretsSet(config: Config, pairs: string[], envFile: string | undefined, out: Output, fetchImpl?: typeof fetch): Promise<void> {
-  const values: Record<string, string> = {};
-  if (envFile) Object.assign(values, parseDotenv(readFileSync(envFile, "utf8")));
-  for (const pair of pairs) {
-    const eq = pair.indexOf("=");
-    if (eq <= 0) throw new CliError(`Expected KEY=VALUE, got "${pair}".`);
-    values[pair.slice(0, eq)] = pair.slice(eq + 1);
-  }
-  const keys = Object.keys(values);
-  if (keys.length === 0) throw new CliError("Nothing to set. Pass KEY=VALUE pairs or --env-file <file>.");
-  for (const k of keys) {
-    assertSecretKey(k);
-    assertSecretValue(k, values[k]!);
-  }
+/** `exwave functions redeploy <name…>`: the same versions, with the variables their sheets have now. */
+export async function redeploy(config: Config, names: string[], out: Output, fetchImpl?: typeof fetch): Promise<void> {
+  names.forEach(assertFunctionName);
   const client = api(config, fetchImpl);
-  for (const k of keys) await client.setSecret(k, values[k]!);
-  if (out.json) return printJson(out, { ok: true, set: keys });
-  out.out(`Set ${keys.join(", ")}. Running functions pick them up within a few seconds.`);
-}
-
-export async function secretsUnset(config: Config, keys: string[], out: Output, fetchImpl?: typeof fetch): Promise<void> {
-  if (keys.length === 0) throw new CliError("Name the secrets to remove.");
-  keys.forEach(assertSecretKey);
-  const client = api(config, fetchImpl);
-  for (const k of keys) await client.unsetSecret(k);
-  if (out.json) return printJson(out, { ok: true, removed: keys });
-  out.out(`Removed ${keys.join(", ")}.`);
+  for (const name of names) await client.redeploy(name);
+  if (out.json) return printJson(out, { ok: true, redeployed: names });
+  out.out(`Redeployed ${names.join(", ")} with the latest variables.`);
 }

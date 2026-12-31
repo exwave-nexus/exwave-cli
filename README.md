@@ -462,8 +462,8 @@ uploading a shard version; reading one plan change's status (poll `exwave api bi
 ```sh
 npx exwave functions new grant-reward --game <slug>
 exwave functions serve                 # Docker; http://localhost:9000/<platform>/grant-reward or /grant-reward
-exwave functions secrets set STEAM_WEB_API_KEY=…
 exwave functions deploy                # bundles with edge-runtime 1.80.0, uploads, activates
+exwave functions redeploy grant-reward # the same code, with its latest variables
 exwave functions logs grant-reward --follow
 exwave functions rollback grant-reward # previous version
 ```
@@ -500,7 +500,7 @@ worker that mirrors the production headers and limits:
   `--player <id>` fakes a player for calls without a token (never verified).
 - `EXWAVE_PLATFORM_ID` is the environment's ID, and `EXWAVE_DATABASE_URL` its database (the
   `app` role) when `[run]` has a `database_url`. `.env.local`
-  still provides function secrets and can set `EXWAVE_DATABASE_URL` itself.
+  gives functions their variables and can set `EXWAVE_DATABASE_URL` itself.
 
 ## Deploy on every push to GitHub
 

@@ -8,10 +8,7 @@ export const DEFAULT_API_URL = "https://api.exwave.net";
 export const DEFAULT_FUNCTIONS_INVOKE_URL = "https://functions-prod.exwave.net";
 
 export const FUNCTION_NAME = /^[a-z][a-z0-9-]{0,62}$/;
-export const SECRET_KEY = /^[A-Z][A-Z0-9_]{0,127}$/;
-export const RESERVED_SECRET_PREFIX = "EXWAVE_";
 export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
-export const MAX_SECRET_BYTES = 32 * 1024;
 export const SOURCE_VERSION_MAX = 200;
 
 export const DEFAULT_NEXUS_URL = "https://nexus.exwave.net";

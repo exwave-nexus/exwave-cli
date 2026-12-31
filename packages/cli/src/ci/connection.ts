@@ -1,58 +1,59 @@
-import { ApiClient } from "../client.js";
-import type { Config } from "../config.js";
-import { requireRemote } from "../config.js";
-import type { Context } from "../context.js";
+import type { ApiClient } from "../client.js";
 import { CliError } from "../errors.js";
 
-/** The rule in Exwave: this repository and branch can update the game's functions. */
+/** The branch an environment follows. */
+export interface FollowedBranch {
+  environment: string;
+  platform_id: string;
+  branch: string;
+  /** True after a rollback, until somebody resumes. */
+  paused: boolean;
+  last_deploy: { commit: string; run_url: string; deployed_at: string } | null;
+}
+
+/** The one GitHub repository of a game, and which branch deploys to which environment. */
 export interface GithubConnection {
   repository: string;
-  branch: string;
-  functions_folder: string;
-  /** True after a rollback, until the developer resumes. */
-  paused: boolean;
-  last_deploy: { commit: string; run_url: string; created_at: string } | null;
-  created_at: string;
+  connected_at: string;
+  branches: FollowedBranch[];
 }
 
 export const notConnected = (e: unknown): e is CliError => e instanceof CliError && e.apiError?.code === "github_not_connected";
 
 export class GithubConnectionApi {
-  private readonly client: ApiClient;
   private readonly path: { platform: string };
 
-  constructor(ctx: Context, config: Config) {
-    const { platform, apiKey } = requireRemote(config);
-    this.client = new ApiClient(ctx.apiUrl, apiKey, ctx.fetch);
+  constructor(
+    private readonly client: ApiClient,
+    platform: string,
+  ) {
     this.path = { platform };
   }
 
-  /** The rule, or undefined when there is none. */
-  async get(signal?: AbortSignal): Promise<GithubConnection | undefined> {
+  private async connection(op: string, what: string, body?: unknown, more?: Record<string, string>): Promise<GithubConnection> {
+    return (await this.client.json<{ github: GithubConnection }>(op, { path: { ...this.path, ...more }, body }, what)).github;
+  }
+
+  /** Undefined when the game has no repository. */
+  async get(): Promise<GithubConnection | undefined> {
     try {
-      return await this.client.json<GithubConnection>("functions.github_connection.get", { path: this.path, signal }, "Reading the GitHub rule");
+      return await this.connection("platforms.github.get", "Reading the GitHub connection");
     } catch (e) {
       if (notConnected(e)) return undefined;
       throw e;
     }
   }
 
-  put(body: Pick<GithubConnection, "repository" | "branch" | "functions_folder">): Promise<GithubConnection> {
-    return this.client.json("functions.github_connection.set", { path: this.path, body }, "Saving the GitHub rule");
+  /** Replaces the whole connection: an environment that is not named follows no branch. */
+  set(repository: string, branches: { environment: string; branch: string }[]): Promise<GithubConnection> {
+    return this.connection("platforms.github.set", "Connecting the repository", { repository, branches });
   }
 
-  resume(): Promise<GithubConnection> {
-    return this.client.json("functions.github_connection.update", { path: this.path, body: { paused: false } }, "Resuming automatic deploys");
+  resume(environment: string): Promise<GithubConnection> {
+    return this.connection("platforms.github.branches.update", `Resuming ${environment}`, { paused: false }, { environment });
   }
 
-  /** False when there was no rule to delete. */
-  async delete(): Promise<boolean> {
-    try {
-      await this.client.call("functions.github_connection.delete", { path: this.path }, "Deleting the GitHub rule");
-      return true;
-    } catch (e) {
-      if (notConnected(e)) return false;
-      throw e;
-    }
+  async delete(): Promise<void> {
+    await this.client.call("platforms.github.delete", { path: this.path }, "Disconnecting the repository");
   }
 }

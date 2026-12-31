@@ -33,7 +33,8 @@ export interface CallResult {
 export class ApiClient {
   constructor(
     readonly baseUrl: string,
-    private readonly key: string,
+    /** A key, or for a token that lives a few minutes only, what gives a fresh one. */
+    private readonly key: string | (() => Promise<string>),
     private readonly fetchImpl: Fetch,
     /** Added to 401 errors: how to get a fresh credential. */
     private readonly onUnauthorized = "Run: exwave login",
@@ -60,7 +61,7 @@ export class ApiClient {
     const op = typeof opOrId === "string" ? operation(opOrId) : opOrId;
     const label = what ?? op.summary ?? op.id;
     const url = this.url(op, input);
-    const headers: Record<string, string> = { ...authHeaders(this.key), ...input.headers };
+    const headers: Record<string, string> = { ...authHeaders(typeof this.key === "string" ? this.key : await this.key()), ...input.headers };
     if (op.headers.some((h) => h.name.toLowerCase() === "idempotency-key") && !Object.keys(headers).some((h) => h.toLowerCase() === "idempotency-key")) {
       headers["Idempotency-Key"] = randomUUID();
     }

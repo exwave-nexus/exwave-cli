@@ -74,7 +74,10 @@ export function loadAssets(ctx: Context, flags: { platform?: string; env?: strin
 }
 
 export function requireAssets(ctx: Context, flags: { platform?: string; env?: string }): AssetsProject {
-  const { project } = loadAssets(ctx, flags);
+  return withFolders(loadAssets(ctx, flags).project);
+}
+
+export function withFolders(project: AssetsProject | undefined): AssetsProject {
   if (!project || project.folders.length === 0) throw new CliError("This project has no assets folder yet. Mark one with: exwave assets add <folder>", EXIT.usage);
   return project;
 }

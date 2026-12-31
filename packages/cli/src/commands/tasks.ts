@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { assertBranchDeploys } from "../ci/followed.js";
 import { ApiClient } from "../client.js";
 import { type Config, loadConfig, PROJECT_FILE } from "../config.js";
 import type { Context } from "../context.js";
@@ -8,17 +8,13 @@ import { bindRemote } from "../remote.js";
 import { printJson } from "../output.js";
 import { ui } from "../ui/print.js";
 import { type AssetsDeployment, prepareAssetsDeploy } from "./assets.js";
-import { listLocalFunctions } from "./bundle.js";
 import { dbMigrations, dbObjects, dbObjectsExport, dbObjectsImport, type DatabaseTarget } from "./db-objects.js";
-import { suggestCi } from "./functions-ci.js";
 import { deploy as deployFunctions, type DeployOptions } from "./deploy.js";
 import { init } from "./init.js";
+import { declaredParts, type Part, PARTS } from "./parts.js";
 import { postgresConnect } from "./postgres.js";
 import { prepareServerDeploy, type ServerDeployment } from "./server.js";
 import { targetName, type TaskFlags } from "./target.js";
-
-const PARTS = ["functions", "assets", "server"] as const;
-type Part = (typeof PARTS)[number];
 
 export interface DeployTaskFlags extends TaskFlags {
   sourceVersion?: string;
@@ -53,11 +49,7 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
     config = load();
   }
   const project = config.project;
-  const declared: Part[] = [];
-  if (project?.functions || (!project && existsSync(config.functionsDir)) || listLocalFunctions(config).length > 0) declared.push("functions");
-  if (project?.assets) declared.push("assets");
-  if (project?.server) declared.push("server");
-  const wanted = parts.length > 0 ? PARTS.filter((p) => parts.includes(p)) : declared;
+  const wanted = parts.length > 0 ? PARTS.filter((p) => parts.includes(p)) : declaredParts(config);
   if (flags.name !== undefined && wanted.length > 0 && !wanted.includes("assets")) throw new UsageError("--name names a version of the assets, and this deploys none.");
   if (flags.message !== undefined && wanted.length > 0 && !wanted.includes("assets")) throw new UsageError("--message is about a version of the assets, and this deploys none.");
   if (flags.dryRun && wanted.some((p) => p !== "assets")) throw new UsageError("--dry-run is for the assets only: exwave deploy assets --dry-run. Nothing was deployed.");
@@ -80,6 +72,9 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
   await bindRemote(ctx, config, flags, { changes: true, asWritten: Boolean(known) });
   // Every part goes to the same environment, also one that was picked from a list just now.
   if (config.bound?.account && config.envName) flags = { ...flags, env: config.envName };
+
+  // Game servers never come from a push, so they are always deployed from here.
+  if (!flags.dryRun && wanted.some((p) => p !== "server")) await assertBranchDeploys(ctx, config, wanted.includes("server") ? " For the game server alone: exwave deploy server" : "");
 
   let rollout: ServerDeployment | undefined;
   let serverContext = ctx;
@@ -107,7 +102,6 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
     if (gather) results.server = JSON.parse(serverLines.join("\n"));
   }
   if (gather) printJson(ctx.out, results);
-  if (wanted.includes("functions")) await suggestCi(ctx, config);
 }
 
 export interface GameLogsFlags extends TaskFlags {

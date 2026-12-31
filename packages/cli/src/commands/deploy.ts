@@ -3,6 +3,7 @@ import { relative } from "node:path";
 import { type Deployment, FunctionsApi, type FunctionSummary } from "../api.js";
 import { type Config, requireRemote } from "../config.js";
 import { SOURCE_VERSION_MAX, UUID } from "../constants.js";
+import { isProduction } from "../environments.js";
 import { CliError, EXIT } from "../errors.js";
 import { githubToken, runSummary, usesGitHubToken, warningLine } from "../github.js";
 import { type Output, printJson } from "../output.js";
@@ -107,7 +108,7 @@ export async function deploy(config: Config, names: string[], env: NodeJS.Proces
   const local = new Set(targets);
   const missing = names.length === 0 && live ? [...live.values()].filter((f) => f.active_deployment && !local.has(f.name)).map((f) => f.name) : [];
   for (const name of missing) {
-    warn(`${name} is live in Exwave but not in this folder. It continues to work. To delete it: exwave functions delete ${name}`);
+    warn(`${name} is live in Exwave but not in this folder. It continues to work. To delete it: exwave functions delete ${name}${isProduction(config) ? "" : ` --env ${config.envName}`}`);
   }
 
   if (out.json) printJson(out, { data: deployed, unchanged: unchanged.map((b) => b.name), missing });

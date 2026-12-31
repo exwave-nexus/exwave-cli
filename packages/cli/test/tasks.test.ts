@@ -49,7 +49,7 @@ describe("exwave deploy", () => {
     const { fetch, calls } = fakeFetch(() => Response.json({}));
     ctx.fetch = fetch;
     await expect(deployTask(ctx, [], { yes: true }, { bundler, fetchImpl: fetch })).rejects.toThrow(/Docker is not running/);
-    expect(calls).toEqual([]);
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
 
   it("says when there is nothing to deploy, and refuses unknown parts", async () => {

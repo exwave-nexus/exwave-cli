@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CliError, EXIT } from "../errors.js";
 import { type AssetFile, pathProblem } from "./files.js";
@@ -8,12 +8,23 @@ import type { LocalState } from "./state.js";
 /** A file of an assets folder on this disk. */
 export interface DiskFile extends AssetFile {
   file: string;
+  /** Git LFS left a small text here in the file's place. This is the file it stands for. */
+  lfs?: { sha256: string; size: number };
 }
 
 export interface Scan {
   files: Map<string, DiskFile>;
   /** Symbolic links, which are not followed. */
   links: string[];
+}
+
+/** What Git LFS writes for a file it did not download, or undefined for a real file. */
+function lfsPointer(file: string, size: number): DiskFile["lfs"] {
+  if (size < 100 || size >= 1024) return undefined;
+  const text = readFileSync(file, "utf8");
+  if (!text.startsWith("version https://git-lfs.github.com/spec/")) return undefined;
+  const [sha256, bytes] = [/^oid sha256:([0-9a-f]{64})$/m.exec(text)?.[1], /^size (\d+)$/m.exec(text)?.[1]];
+  return sha256 && bytes ? { sha256, size: Number(bytes) } : undefined;
 }
 
 const isFolder = (path: string) => existsSync(path) && statSync(path).isDirectory();
@@ -39,7 +50,8 @@ export async function scan(p: AssetsProject, state: LocalState): Promise<Scan> {
     const problem = files.has(path) ? "another file has the same name with other accents" : pathProblem(path);
     if (problem) throw new CliError(`"${path}" cannot be an asset: ${problem}.`, EXIT.usage);
     const { sha256, size } = await state.hash(path, file);
-    files.set(path, { path, sha256, size, file });
+    const lfs = lfsPointer(file, size);
+    files.set(path, { path, sha256, size, file, ...(lfs ? { lfs } : {}) });
   }
   state.forgetSeenExcept(new Set(files.keys()));
   return { files, links };

@@ -109,6 +109,12 @@ describe("exwave ci start", () => {
     expect(away.log).toEqual(["start", "start", "start"]);
   });
 
+  it("shows the reason on the page of the run", async () => {
+    const j = job({}, { refuse: () => apiError(409, "github_deploys_paused") });
+    expect(await main(["ci", "start", "--game", P1], j.ctx.cwd, j.ctx.env, j.ctx.out, j.ctx)).toBe(6);
+    expect(j.said()).toMatch(/^::error title=Exwave::.*409 github_deploys_paused/m);
+  });
+
   it("works on GitHub only, with the game's ID", async () => {
     const j = job({});
     await expect(ciStart(j.ctx, "space-game")).rejects.toThrow(/takes the game's ID/);

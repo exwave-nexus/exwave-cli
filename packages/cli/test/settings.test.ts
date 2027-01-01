@@ -4,9 +4,11 @@ import { parse } from "smol-toml";
 import { describe, expect, it } from "vitest";
 import { replaceTomlSection } from "../src/assets/toml.js";
 import { main } from "../src/cli.js";
+import { whenAvailable } from "../src/client.js";
 import { digestOf } from "../src/commands/bundle.js";
 import { settings, type SettingsReport } from "../src/commands/settings.js";
 import { deployTask } from "../src/commands/tasks.js";
+import { CliError, EXIT } from "../src/errors.js";
 import { apiError, type Call, fakeFetch, onlyProduction, P1, scriptedPrompt, testContext } from "./helpers.js";
 
 const LIVE = {
@@ -148,5 +150,28 @@ describe("a section of exwave.toml", () => {
 
   it("is never guessed when the file is written another way", () => {
     expect(() => replaceTomlSection('logs = { enabled = true }\n', "logs", { enabled: false }, "exwave.toml")).toThrow(/write this:\n\[logs\]\nenabled = false/);
+  });
+});
+
+describe("whenAvailable", () => {
+  const failed = (exitCode: number, retryAfter?: number) => Object.assign(new CliError("no", exitCode), { retryAfter });
+  async function waits(...errors: CliError[]) {
+    const slept: number[] = [];
+    const result = whenAvailable(async (ms) => void slept.push(ms), async () => {
+      const error = errors.shift();
+      if (error) throw error;
+      return "done";
+    });
+    return { result: await result.catch((e: unknown) => e), slept };
+  }
+
+  it("waits as long as Exwave asks when the key made too many requests", async () => {
+    expect(await waits(failed(EXIT.rateLimited, 40), failed(EXIT.unavailable))).toEqual({ result: "done", slept: [40_000, 2_000] });
+  });
+
+  it("gives up on other errors, and on a wait of more than a minute", async () => {
+    for (const error of [failed(EXIT.forbidden), failed(EXIT.rateLimited, 3600)]) {
+      expect(await waits(error)).toEqual({ result: error, slept: [] });
+    }
   });
 });

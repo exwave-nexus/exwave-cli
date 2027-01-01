@@ -19,7 +19,7 @@ const LIVE = {
 const DEV_LIVE = {
   ...LIVE,
   sign_in: { registration: true, site_url: "http://localhost:3000", redirect_urls: ["bossrush://callback"] },
-  variables: { root: { MAX_PLAYERS: "2", hidden: ["STATS_KEY"] } },
+  variables: { root: { MAX_PLAYERS: "2", hidden: ["STATS_KEY"] }, ranked: { under: "root" } },
 };
 const change = { section: "logs" as const, text: "Turn logs from game clients on" };
 const bytes = new TextEncoder().encode("eszip");
@@ -176,6 +176,10 @@ site_url = "https://bossrush.com"
 [variables.root]
 MAX_PLAYERS = "16"
 hidden = ["STATS_KEY"]
+
+[variables.ranked]
+under = "root"
+functions = ["reward"]
 
 [envs.dev]
 access = { builds = "team" }

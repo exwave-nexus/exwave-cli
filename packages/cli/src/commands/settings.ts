@@ -169,13 +169,18 @@ export async function prepareSettingsDeploy(ctx: Context, config: Config, flags:
 type Values = Record<string, unknown>;
 const isTable = (value: unknown): value is Values => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** What `live` has that is different from `base`: the keys that [envs.<name>] needs. */
+/**
+ * What `live` has that is different from `base`: the keys that [envs.<name>] needs. A key that
+ * only `base` has can't be taken away there, so it leaves nothing.
+ */
 function differences(base: Values, live: Values): Values {
   return Object.fromEntries(
     Object.entries(live).flatMap(([key, value]) => {
       const before = base[key];
       if (isDeepStrictEqual(before, value)) return [];
-      return [[key, isTable(before) && isTable(value) ? differences(before, value) : value]];
+      if (!isTable(before) || !isTable(value)) return [[key, value]];
+      const inside = differences(before, value);
+      return Object.keys(inside).length > 0 ? [[key, inside]] : [];
     }),
   );
 }

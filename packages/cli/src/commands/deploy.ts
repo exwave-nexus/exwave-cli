@@ -13,6 +13,8 @@ import { type Bundle, bundleFunction, listLocalFunctions } from "./bundle.js";
 export interface DeployOptions {
   activate?: boolean;
   sourceVersion?: string;
+  /** Runs once everything is built, before the first upload. */
+  beforeUpload?: () => Promise<void>;
   /** Tests inject a bundler and fetch. */
   bundler?: (config: Config, name: string, env: NodeJS.ProcessEnv) => Promise<Bundle>;
   fetchImpl?: typeof fetch;
@@ -82,6 +84,8 @@ export async function deploy(config: Config, names: string[], env: NodeJS.Proces
     const which = bundles.filter((b) => b.withoutPackageJson === why).map((b) => b.name);
     out.err(`Built without package.json, because ${why}: ${which.join(", ")}. Each package has the version written in its import, for example "npm:zod@3.24.1".`);
   }
+
+  await opts.beforeUpload?.();
 
   const active = (name: string) => {
     const a = live?.get(name)?.active_deployment;

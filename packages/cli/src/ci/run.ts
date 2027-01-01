@@ -1,8 +1,9 @@
 import { appendFileSync } from "node:fs";
-import { ApiClient } from "../client.js";
+import { ApiClient, whenAvailable } from "../client.js";
 import { type AssetsDeployment, prepareAssetsDeploy } from "../commands/assets.js";
 import { deploy as deployFunctions, type DeployOptions } from "../commands/deploy.js";
 import { declaredParts } from "../commands/parts.js";
+import { applySettings, type ProjectSettings, settingsOf, type SettingsReport } from "../commands/settings.js";
 import { type Config, loadConfig, PROJECT_FILE } from "../config.js";
 import { UUID } from "../constants.js";
 import type { Context } from "../context.js";
@@ -31,15 +32,8 @@ class GithubRun {
     this.client = new ApiClient(ctx.apiUrl, githubTokens(ctx.env, ctx.fetch), ctx.fetch, "Start the workflow again.");
   }
 
-  private async call<T>(op: string, what: string): Promise<T> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await this.client.json<T>(op, { path: { platform: this.game } }, what);
-      } catch (e) {
-        if (!(e instanceof CliError) || e.exitCode !== EXIT.unavailable || attempt === 4) throw e;
-        await this.ctx.sleep(1000 * 2 ** (attempt - 1));
-      }
-    }
+  private call<T>(op: string, what: string, body?: unknown): Promise<T> {
+    return whenAvailable(this.ctx.sleep, () => this.client.json<T>(op, { path: { platform: this.game }, body }, what));
   }
 
   /** The environment to deploy to. Exwave refuses a paused one, and a run older than the last. */
@@ -51,6 +45,10 @@ class GithubRun {
     this.ctx.out.err(annotation("notice", message));
     runSummary(this.ctx.env, message);
     return undefined;
+  }
+
+  settings(settings: ProjectSettings): Promise<SettingsReport> {
+    return this.call("platforms.github.runs.settings", "Applying the settings", settings);
   }
 
   finish(): Promise<void> {
@@ -84,8 +82,24 @@ function targetOf(ctx: Context, environment: { name: string; platform_id: string
 }
 
 /**
- * Deploys the functions and the files of this commit to the environment that follows its
- * branch. Everything is built and compared before the first change.
+ * The settings of this commit. Also sent when the file has none: Nexus keeps the sections of
+ * the file read-only, so it has to know that one is gone.
+ */
+async function deploySettings(ctx: Context, run: GithubRun, config: Config): Promise<void> {
+  const { changes, notices } = await applySettings(ctx, settingsOf(config.project), (settings) => run.settings(settings));
+  const u = ui(ctx.out);
+  for (const change of changes) u.ok(change.text);
+  for (const notice of notices) ctx.out.err(warningLine(ctx.env, notice.text));
+  if (declaredParts(config).includes("settings")) {
+    const lines = [...changes, ...notices].map((item) => `- ${item.text}`);
+    runSummary(ctx.env, `\n### Settings\n\n${changes.length === 0 ? "No change.\n" : ""}${lines.join("\n")}\n`);
+  }
+}
+
+/**
+ * Deploys the settings, the functions and the files of this commit to the environment that
+ * follows its branch. Everything is built and compared before the first change. Only files
+ * wait for the settings, if there are any: their access rules may name a new player group.
  */
 export async function ciDeploy(ctx: Context, game: string | undefined, opts: Pick<DeployOptions, "bundler"> = {}): Promise<void> {
   const run = new GithubRun(ctx, game);
@@ -95,17 +109,24 @@ export async function ciDeploy(ctx: Context, game: string | undefined, opts: Pic
   const { name } = environment;
   const config = targetOf(ctx, environment);
   const parts = declaredParts(config).filter((p) => p !== "server");
-  if (parts.length === 0) throw new CliError(`Nothing to deploy: ${PROJECT_FILE} declares no [functions] or [assets], and there is no functions folder.`, EXIT.usage);
+  if (parts.length === 0) throw new CliError(`Nothing to deploy: ${PROJECT_FILE} declares no [functions], [assets] or settings such as [database], and there is no functions folder.`, EXIT.usage);
   ui(ctx.out).info(`Deploying to ${config.bound!.label}`);
   runSummary(ctx.env, `## Deploy to ${name}\n`);
 
-  // One after the other: files are compared, functions are built, then both change.
   let files: AssetsDeployment | undefined;
-  if (parts.includes("assets")) files = await prepareAssetsDeploy(ctx, { yes: true }, { config, client: run.client });
+  const prepareFiles = async () => {
+    if (parts.includes("assets")) files = await prepareAssetsDeploy(ctx, { yes: true }, { config, client: run.client });
+  };
+  const withSettings = parts.includes("settings");
+  if (!withSettings) await prepareFiles();
+  const beforeUpload = async () => {
+    await deploySettings(ctx, run, config);
+    if (withSettings) await prepareFiles();
+  };
   if (parts.includes("functions")) {
     const sourceVersion = ctx.env.GITHUB_SHA?.slice(0, 12);
-    await deployFunctions(config, [], ctx.env, ctx.out, { activate: true, sourceVersion, fetchImpl: ctx.fetch, ...opts });
-  }
+    await deployFunctions(config, [], ctx.env, ctx.out, { activate: true, sourceVersion, fetchImpl: ctx.fetch, beforeUpload, ...opts });
+  } else await beforeUpload();
   const live = await files?.run();
   if (live) runSummary(ctx.env, `\n### Files\n\nVersion ${live.version} is live${live.changed ? "" : ", as before"}.`);
   try {

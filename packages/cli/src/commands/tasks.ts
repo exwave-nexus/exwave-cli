@@ -13,6 +13,7 @@ import { deploy as deployFunctions, type DeployOptions } from "./deploy.js";
 import { init } from "./init.js";
 import { declaredParts, type Part, PARTS } from "./parts.js";
 import { postgresConnect } from "./postgres.js";
+import { prepareSettingsDeploy, type SettingsDeployment } from "./settings.js";
 import { prepareServerDeploy, type ServerDeployment } from "./server.js";
 import { targetName, type TaskFlags } from "./target.js";
 
@@ -33,9 +34,10 @@ export interface DeployTaskFlags extends TaskFlags {
 }
 
 /**
- * `exwave deploy [functions] [assets] [server]`: deploys what exwave.toml declares, or the
- * parts named. Assets and a server rollout ask first, before anything is deployed. The
- * server comes last: new servers find their functions and assets.
+ * `exwave deploy [settings] [functions] [assets] [server]`: deploys what exwave.toml declares,
+ * or the parts named. Settings, assets and a server rollout ask first. Settings come first:
+ * functions may need the database, and the access rules of files may name a new player group.
+ * The server comes last: new servers find their functions and assets.
  */
 export async function deployTask(ctx: Context, parts: string[], flags: DeployTaskFlags, opts: Pick<DeployOptions, "bundler" | "fetchImpl"> = {}): Promise<void> {
   const u = ui(ctx.out);
@@ -52,9 +54,9 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
   const wanted = parts.length > 0 ? PARTS.filter((p) => parts.includes(p)) : declaredParts(config);
   if (flags.name !== undefined && wanted.length > 0 && !wanted.includes("assets")) throw new UsageError("--name names a version of the assets, and this deploys none.");
   if (flags.message !== undefined && wanted.length > 0 && !wanted.includes("assets")) throw new UsageError("--message is about a version of the assets, and this deploys none.");
-  if (flags.dryRun && wanted.some((p) => p !== "assets")) throw new UsageError("--dry-run is for the assets only: exwave deploy assets --dry-run. Nothing was deployed.");
+  if (flags.dryRun && wanted.some((p) => p !== "assets" && p !== "settings")) throw new UsageError("--dry-run is for the settings and the assets only: exwave deploy settings --dry-run, exwave deploy assets --dry-run. Nothing was deployed.");
   if (wanted.length === 0) {
-    throw new CliError(`Nothing to deploy: ${project ? `${PROJECT_FILE} declares no [functions], [assets] or [server]` : `no ${PROJECT_FILE} here (run exwave init)`}.`, EXIT.usage);
+    throw new CliError(`Nothing to deploy: ${project ? `${PROJECT_FILE} declares no [functions], [assets], [server] or settings such as [database]` : `no ${PROJECT_FILE} here (run exwave init)`}.`, EXIT.usage);
   }
 
   // With --json, one part prints its own answer; several are gathered in one object.
@@ -84,14 +86,31 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
     rollout = await prepareServerDeploy(serverContext, { platform: flags.platform, env: flags.env, org: flags.org, tag: flags.tag, yes: flags.yes, immediate: flags.immediate });
   }
   if (wanted.some((p) => p !== "server")) u.info(`Deploying to ${targetName(config)}`);
+
+  let settings: SettingsDeployment | undefined;
+  const settingsLines: string[] = [];
+  if (wanted.includes("settings")) {
+    const c = gather ? { ...ctx, out: { ...ctx.out, out: (l: string) => settingsLines.push(l) } } : ctx;
+    settings = await prepareSettingsDeploy(c, config, flags);
+  }
+
   let files: AssetsDeployment | undefined;
   const assetLines: string[] = [];
-  if (wanted.includes("assets")) {
+  const prepareFiles = async () => {
+    if (!wanted.includes("assets")) return;
     const c = gather ? { ...ctx, out: { ...ctx.out, out: (l: string) => assetLines.push(l) } } : ctx;
     files = await prepareAssetsDeploy(c, { platform: flags.platform, env: flags.env, org: flags.org, location: flags.location, yes: flags.yes, name: flags.name, message: flags.message, force: flags.force, undoChanges: flags.undoChanges, dryRun: flags.dryRun, complete: flags.complete });
-  }
-  if (wanted.includes("functions")) {
-    await part("functions", (c) => deployFunctions(config, [], c.env, c.out, { activate: true, sourceVersion: flags.sourceVersion, ...opts }));
+  };
+  // Files are compared before the first change, unless the settings change what they are compared with.
+  if (!settings?.pending) await prepareFiles();
+  const beforeUpload = async () => {
+    await settings?.run();
+    if (gather && settingsLines.length > 0) results.settings = JSON.parse(settingsLines.join("\n"));
+    if (settings?.pending) await prepareFiles();
+  };
+  if (!wanted.includes("functions")) await beforeUpload();
+  else {
+    await part("functions", (c) => deployFunctions(config, [], c.env, c.out, { activate: true, sourceVersion: flags.sourceVersion, beforeUpload, ...opts }));
   }
   if (files) {
     await files.run();

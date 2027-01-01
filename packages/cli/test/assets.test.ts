@@ -516,7 +516,7 @@ describe("exwave deploy assets", () => {
     await deployTask(ctx, ["assets"], { dryRun: true, yes: true });
     expect(said(ctx)).toMatch(/nothing is live yet[^]*Would send 1 file \(1 B\). Nothing was changed/);
     expect([s.versions, s.deployments]).toEqual([[], []]);
-    await expect(deployTask(ctx, ["functions", "assets"], { dryRun: true, yes: true })).rejects.toThrow(/--dry-run is for the assets only/);
+    await expect(deployTask(ctx, ["functions", "assets"], { dryRun: true, yes: true })).rejects.toThrow(/--dry-run is for the settings and the assets only/);
     s.enabled = false;
     await expect(deployTask(ctx, ["assets"], { dryRun: true, yes: true, location: "fr" })).rejects.toThrow(/does not use Asset Storage yet/);
     expect(s.enabled).toBe(false);

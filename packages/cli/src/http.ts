@@ -43,6 +43,8 @@ export async function errorFromResponse(res: Response, what: string): Promise<Cl
       : `${what} failed (${res.status} ${code})${text}`;
   const err = new CliError(full, exitCodeForStatus(res.status));
   err.apiError = { code, message, request_id: requestId, details, status: res.status };
+  const seconds = Number(retry);
+  if (seconds > 0) err.retryAfter = seconds;
   return err;
 }
 

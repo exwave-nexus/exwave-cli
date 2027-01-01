@@ -11,10 +11,17 @@ export const PROJECT_FILE = "exwave.toml";
 export const OLD_PROJECT_FILE = "exwave.json";
 
 /**
+ * The sections that are settings of the game. Only Exwave knows what goes in them, so the
+ * CLI sends them as written.
+ */
+export const SETTINGS_SECTIONS = ["database", "player_groups", "player_files", "logs"] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
+/**
  * `exwave.toml`, committed at the game's root. Never holds keys. Every section is
  * optional; a section means "this game uses that", which deploy and status read.
  */
-export interface ProjectFile {
+export interface ProjectFile extends Partial<Record<SettingsSection, Record<string, unknown>>> {
   /** The game's slug (or UUID) in Exwave. */
   game?: string;
   engine?: string;
@@ -38,7 +45,7 @@ export const ENGINES = ["unity", "unreal", "godot", "other"] as const;
 
 /** The keys each table allows, for the unknown-key check. What is in an "open" table is checked by Exwave, not here. */
 const SHAPE: Record<string, Record<string, "string" | "strings" | "table" | "open">> = {
-  "": { game: "string", engine: "string", functions: "table", assets: "table", access: "open", server: "table", run: "open", envs: "table" },
+  "": { game: "string", engine: "string", functions: "table", assets: "table", access: "open", server: "table", database: "open", player_groups: "open", player_files: "open", logs: "open", run: "open", envs: "table" },
   functions: { folder: "string" },
   assets: { folder: "string", folders: "strings", manifest: "string", tags: "open" },
   server: { build: "string", dockerfile: "string", fleet: "string" },

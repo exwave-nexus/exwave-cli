@@ -5,6 +5,7 @@ import { ciDeploy, ciStart } from "../src/ci/run.js";
 import { main } from "../src/cli.js";
 import { assets } from "../src/commands/assets.js";
 import { type Bundle, digestOf } from "../src/commands/bundle.js";
+import type { SettingsReport } from "../src/commands/settings.js";
 import { FakeAssets, file, sha } from "./assets-fake.js";
 import { apiError, type Call, envId, P1, tempDir, testContext } from "./helpers.js";
 
@@ -20,7 +21,7 @@ beforeEach(async () => {
 afterEach(() => s.stop());
 
 /** A job on GitHub in this folder. Its services write what they did to `log`, in order. */
-function job(files: Record<string, string>, opts: { follows?: boolean; refuse?: (part: string) => Response | undefined; failBuild?: boolean } = {}) {
+function job(files: Record<string, string>, opts: { follows?: boolean; settings?: (Partial<SettingsReport> | Response)[]; refuse?: (part: string) => Response | undefined; failBuild?: boolean } = {}) {
   const cwd = tempDir();
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(cwd, path)), { recursive: true });
@@ -42,6 +43,7 @@ function job(files: Record<string, string>, opts: { follows?: boolean; refuse?: 
   };
   const log: string[] = [];
   const auth = new Set<string>();
+  const sent: unknown[] = [];
   const fetch = (async (input: string, init?: RequestInit) => {
     const url = new URL(String(input));
     if (url.hostname === "token.test") return Response.json({ value: "jwt" });
@@ -54,6 +56,11 @@ function job(files: Record<string, string>, opts: { follows?: boolean; refuse?: 
       log.push(rest[1]!);
       const refused = opts.refuse?.(rest[1]!);
       if (refused) return refused;
+      if (rest[1] === "settings") {
+        sent.push(JSON.parse(String(init?.body)));
+        const next = opts.settings?.shift() ?? {};
+        return next instanceof Response ? next : Response.json({ changes: [], notices: [], failures: [], waiting_for: null, ...next });
+      }
       if (rest[1] === "finish") return new Response(null, { status: 204 });
       return Response.json({ environment: opts.follows === false ? null : { name: "dev", platform_id: DEV }, followed_branches: ["main", "dev"] });
     }
@@ -75,7 +82,7 @@ function job(files: Record<string, string>, opts: { follows?: boolean; refuse?: 
     const bytes = new TextEncoder().encode(name);
     return { name, path: "", bytes, digest: digestOf(bytes) };
   };
-  return { ctx, log, auth, output: () => readFileSync(output, "utf8"), summary: () => readFileSync(summary, "utf8"), said: () => ctx.out.errors.join("\n"), deploy: () => ciDeploy(ctx, P1, { bundler }) };
+  return { ctx, log, auth, sent, output: () => readFileSync(output, "utf8"), summary: () => readFileSync(summary, "utf8"), said: () => ctx.out.errors.join("\n"), deploy: () => ciDeploy(ctx, P1, { bundler }) };
 }
 
 /** Version 1 has Art/hero and Art/map; it is in Exwave, not live anywhere. */
@@ -129,7 +136,7 @@ describe("exwave ci deploy", () => {
     versionOne();
     const j = job({ ...FILES, "exwave-assets.lock": lock(1) });
     await j.deploy();
-    expect(j.log).toEqual(["start", "compare files", "build", "function hello", "files", "finish"]);
+    expect(j.log).toEqual(["start", "compare files", "build", "settings", "function hello", "files", "finish"]);
     expect(s.live).toMatchObject({ version: 1, commit_version: 1 });
     expect([...j.auth]).toEqual(["Bearer jwt"]);
     expect(j.summary()).toMatch(/## Deploy to dev[\s\S]*hello[\s\S]*### Files\n\nVersion 1 is live\./);
@@ -150,7 +157,10 @@ describe("exwave ci deploy", () => {
   it("deploys a project with functions only, and stops with neither", async () => {
     const j = job({ ...FILES, "exwave.toml": 'game = "space-game"\n' });
     await j.deploy();
-    expect(j.log).toEqual(["start", "build", "function hello", "finish"]);
+    expect(j.log).toEqual(["start", "build", "settings", "function hello", "finish"]);
+    // Exwave hears that the file has no settings, so Nexus lets people change them again.
+    expect(j.sent).toEqual([{}]);
+    expect(j.summary()).not.toMatch(/Settings/);
     const nothing = job({ "exwave.toml": 'game = "space-game"\n[server]\nfleet = "main"\n' });
     await expect(nothing.deploy()).rejects.toThrow(/Nothing to deploy/);
     await expect(job({}).deploy()).rejects.toThrow(/There is no exwave\.toml/);
@@ -160,6 +170,39 @@ describe("exwave ci deploy", () => {
     const j = job({ ...FILES, "exwave.toml": 'game = "space-game"\n' }, { refuse: (part) => (part === "finish" ? apiError(409, "github_run_outdated") : undefined) });
     await j.deploy();
     expect(j.said()).toMatch(/::warning title=Exwave::dev is deployed, but Nexus does not show it/);
+  });
+});
+
+describe("the settings of a push", () => {
+  const SETTINGS = '[database]\nmongodb = true\n[player_groups.season-pass]\nname = "Season pass"\n';
+  const create = { section: "database" as const, text: "Create the database, MongoDB compatible" };
+  const group = { section: "player_groups" as const, text: "Create the player group season-pass" };
+
+  it("go first, and wait until the database is ready", async () => {
+    versionOne();
+    const notice = { section: "player_groups" as const, text: "The player group beta isn't in the file." };
+    const j = job(
+      { ...FILES, "exwave.toml": TOML.replace("[envs.dev]", `${SETTINGS}[envs.dev]`), "exwave-assets.lock": lock(1) },
+      { settings: [{ changes: [create, group], waiting_for: "database" }, apiError(503, "unavailable"), { waiting_for: "database" }, { notices: [notice] }] },
+    );
+    await j.deploy();
+    expect(j.log).toEqual(["start", "build", "settings", "settings", "settings", "settings", "compare files", "function hello", "files", "finish"]);
+    expect(j.sent[0]).toEqual({ database: { mongodb: true }, player_groups: { "season-pass": { name: "Season pass" } } });
+    expect(j.summary()).toContain("### Settings\n\n- Create the database, MongoDB compatible\n- Create the player group season-pass\n- The player group beta isn't in the file.\n");
+    expect(j.said()).toMatch(/::warning title=Exwave::The player group beta/);
+  });
+
+  it("stop the run when one fails, and say what is done", async () => {
+    const j = job({ ...FILES, "exwave.toml": `game = "space-game"\n${SETTINGS}` }, { settings: [{ changes: [group], failures: [{ section: "database", text: "No place is free." }] }] });
+    await expect(j.deploy()).rejects.toThrow(/stopped:\n {2}\[database\] No place is free\.\nThese are done:\n {2}\[player_groups\] Create the player group season-pass\nRun the deploy again/);
+    expect(j.log).toEqual(["start", "build", "settings"]);
+  });
+
+  it("are enough for a deploy", async () => {
+    const j = job({ "exwave.toml": `game = "space-game"\n${SETTINGS}` });
+    await j.deploy();
+    expect(j.log).toEqual(["start", "settings", "finish"]);
+    expect(j.summary()).toMatch(/### Settings\n\nNo change\./);
   });
 });
 

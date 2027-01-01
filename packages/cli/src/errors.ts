@@ -35,6 +35,8 @@ export class CliError extends Error {
   readonly exitCode: number;
   /** The API's error body (`{error: {code, message, request_id}}`), printed as is with --json. */
   apiError?: { code: string; message: string; request_id?: string; details?: unknown; status?: number };
+  /** How many seconds to wait, when the API said so. */
+  retryAfter?: number;
   constructor(message: string, exitCode: number = EXIT.error) {
     super(message);
     this.name = "CliError";

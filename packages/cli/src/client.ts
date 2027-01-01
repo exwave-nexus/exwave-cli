@@ -30,6 +30,24 @@ export interface CallResult {
  * The client for https://api.exwave.net. Every service (Nexus, Functions, Logs, Auth,
  * Asset Storage) is reached through it, with one `exn_` key as a bearer token.
  */
+/**
+ * Tries again while Exwave does not answer, or answers that this key made too many requests.
+ * For calls that are safe to repeat.
+ */
+export async function whenAvailable<T>(sleep: (ms: number) => Promise<void>, work: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await work();
+    } catch (e) {
+      if (!(e instanceof CliError) || attempt === 4) throw e;
+      // A key may make a number of requests per minute, so this wait is at most about a minute.
+      if (e.exitCode === EXIT.rateLimited && (e.retryAfter ?? 0) <= 60) await sleep((e.retryAfter ?? 10) * 1000);
+      else if (e.exitCode === EXIT.unavailable) await sleep(1000 * 2 ** (attempt - 1));
+      else throw e;
+    }
+  }
+}
+
 export class ApiClient {
   constructor(
     readonly baseUrl: string,

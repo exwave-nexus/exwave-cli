@@ -91,6 +91,23 @@ write = "owner"
 [logs]
 client_logs = true           # game clients may send logs
 
+[sign_in]
+registration = true          # players may create accounts
+site_url = "https://bossrush.com"
+redirect_urls = ["bossrush://callback"]
+
+[variables.root]             # every function and game server gets these
+MAX_PLAYERS = "16"
+hidden = ["STATS_KEY"]       # set its value in Nexus: it is never in the file
+
+[variables.ranked]           # a sheet: what it has wins over the sheet it is under
+under = "root"
+functions = ["reward"]
+SEASON = "3"
+
+[envs.dev.sign_in]           # only what is different in dev
+site_url = "http://localhost:3000"
+
 [server]
 build = "Builds/Server"      # where your engine puts the Linux server build
 dockerfile = "Server.Dockerfile"
@@ -102,12 +119,17 @@ EXWAVE_FUNCTIONS_URL = "functions_url"
 DATABASE_URL = "database_url"
 ```
 
-`[database]`, `[player_groups]`, `[player_files]` and `[logs]` are the game's settings.
+`[database]`, `[player_groups]`, `[player_files]`, `[logs]`, `[sign_in]` and `[variables]` are
+the game's settings. `[envs.<name>.…]` has what is different in one environment.
 `exwave deploy` says what they change, asks, and applies them before the functions and the
 files. A section that the file leaves out is not touched. A deploy never deletes: what is live
 and not in the file is named and stays. `exwave deploy settings --dry-run` only compares. For a
 game that you set up in Nexus, `exwave settings pull` writes what it has now to the file. When
 an environment follows a Git branch, Nexus shows the sections of the file as read-only.
+
+A deploy stops when a name in `hidden` has no value in Nexus yet. Functions get their variables
+again after the upload, so an API key needs write access to the functions too. Game servers get
+new variables with their next deployment.
 
 The game comes from `--game`, then `EXWAVE_GAME`, then `game`. Unknown keys are an error that names them. When something is
 missing the CLI asks for it in a terminal; with `--json`, `--no-input`, `CI` set or no

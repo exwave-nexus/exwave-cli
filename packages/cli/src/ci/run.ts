@@ -3,7 +3,7 @@ import { ApiClient, whenAvailable } from "../client.js";
 import { type AssetsDeployment, prepareAssetsDeploy } from "../commands/assets.js";
 import { deploy as deployFunctions, type DeployOptions } from "../commands/deploy.js";
 import { declaredParts } from "../commands/parts.js";
-import { applySettings, type ProjectSettings, settingsOf, type SettingsReport } from "../commands/settings.js";
+import { applySettings, finishSettings, type SettingsFile, settingsOf, type SettingsReport } from "../commands/settings.js";
 import { type Config, loadConfig, PROJECT_FILE } from "../config.js";
 import { UUID } from "../constants.js";
 import type { Context } from "../context.js";
@@ -32,8 +32,8 @@ class GithubRun {
     this.client = new ApiClient(ctx.apiUrl, githubTokens(ctx.env, ctx.fetch), ctx.fetch, "Start the workflow again.");
   }
 
-  private call<T>(op: string, what: string, body?: unknown): Promise<T> {
-    return whenAvailable(this.ctx.sleep, () => this.client.json<T>(op, { path: { platform: this.game }, body }, what));
+  private call<T>(op: string, what: string, input: { body?: unknown; query?: Record<string, string> } = {}): Promise<T> {
+    return whenAvailable(this.ctx.sleep, () => this.client.json<T>(op, { path: { platform: this.game }, ...input }, what));
   }
 
   /** The environment to deploy to. Exwave refuses a paused one, and a run older than the last. */
@@ -47,8 +47,8 @@ class GithubRun {
     return undefined;
   }
 
-  settings(settings: ProjectSettings): Promise<SettingsReport> {
-    return this.call("platforms.github.runs.settings", "Applying the settings", settings);
+  settings(body: SettingsFile, afterFunctions = false): Promise<SettingsReport> {
+    return this.call("platforms.github.runs.settings", "Applying the settings", { body, query: afterFunctions ? { after_functions: "true" } : {} });
   }
 
   finish(): Promise<void> {
@@ -83,16 +83,27 @@ function targetOf(ctx: Context, environment: { name: string; platform_id: string
 
 /**
  * The settings of this commit. Also sent when the file has none: Nexus keeps the sections of
- * the file read-only, so it has to know that one is gone.
+ * the file read-only, so it has to know that one is gone. What it returns goes on once the
+ * functions are deployed.
  */
-async function deploySettings(ctx: Context, run: GithubRun, config: Config): Promise<void> {
-  const { changes, notices } = await applySettings(ctx, settingsOf(config.project), (settings) => run.settings(settings));
+async function deploySettings(ctx: Context, run: GithubRun, config: Config): Promise<() => Promise<void>> {
+  const settings = settingsOf(config);
+  const send = (body: SettingsFile, afterFunctions?: boolean) => run.settings(body, afterFunctions);
+  const applied = await applySettings(ctx, settings, send);
+  reportSettings(ctx, config, "Settings", applied);
+  return async () => {
+    const last = await finishSettings(settings, applied, send);
+    if (last && last.changes.length + last.notices.length > 0) reportSettings(ctx, config, "Settings after the functions", last);
+  };
+}
+
+function reportSettings(ctx: Context, config: Config, title: string, { changes, notices }: SettingsReport): void {
   const u = ui(ctx.out);
   for (const change of changes) u.ok(change.text);
   for (const notice of notices) ctx.out.err(warningLine(ctx.env, notice.text));
   if (declaredParts(config).includes("settings")) {
     const lines = [...changes, ...notices].map((item) => `- ${item.text}`);
-    runSummary(ctx.env, `\n### Settings\n\n${changes.length === 0 ? "No change.\n" : ""}${lines.join("\n")}\n`);
+    runSummary(ctx.env, `\n### ${title}\n\n${changes.length === 0 ? "No change.\n" : ""}${lines.join("\n")}\n`);
   }
 }
 
@@ -119,14 +130,16 @@ export async function ciDeploy(ctx: Context, game: string | undefined, opts: Pic
   };
   const withSettings = parts.includes("settings");
   if (!withSettings) await prepareFiles();
+  let finishAfterFunctions = async () => {};
   const beforeUpload = async () => {
-    await deploySettings(ctx, run, config);
+    finishAfterFunctions = await deploySettings(ctx, run, config);
     if (withSettings) await prepareFiles();
   };
   if (parts.includes("functions")) {
     const sourceVersion = ctx.env.GITHUB_SHA?.slice(0, 12);
     await deployFunctions(config, [], ctx.env, ctx.out, { activate: true, sourceVersion, fetchImpl: ctx.fetch, beforeUpload, ...opts });
   } else await beforeUpload();
+  await finishAfterFunctions();
   const live = await files?.run();
   if (live) runSummary(ctx.env, `\n### Files\n\nVersion ${live.version} is live${live.changed ? "" : ", as before"}.`);
   try {

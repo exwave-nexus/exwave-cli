@@ -14,7 +14,7 @@ export const OLD_PROJECT_FILE = "exwave.json";
  * The sections that are settings of the game. Only Exwave knows what goes in them, so the
  * CLI sends them as written.
  */
-export const SETTINGS_SECTIONS = ["database", "player_groups", "player_files", "logs"] as const;
+export const SETTINGS_SECTIONS = ["database", "player_groups", "player_files", "logs", "sign_in", "variables"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 /**
@@ -33,8 +33,14 @@ export interface ProjectFile extends Partial<Record<SettingsSection, Record<stri
   server?: { build?: string; dockerfile?: string; fleet?: string };
   /** The variables of `exwave run`: a name, and which value of the chosen environment it gets. */
   run?: Record<string, RunValue>;
-  /** Per-env overrides: only the game, the access rules and the server fleet may differ. */
-  envs?: Record<string, { game?: string; access?: Record<string, unknown>; server?: { fleet?: string } }>;
+  /** What is different in one environment. A section of settings has only the keys that differ. */
+  envs?: Record<string, ProjectEnv>;
+}
+
+export interface ProjectEnv extends Partial<Record<SettingsSection, Record<string, unknown>>> {
+  game?: string;
+  access?: Record<string, unknown>;
+  server?: { fleet?: string };
 }
 
 /** What `[run]` can give an app. */
@@ -44,12 +50,13 @@ export type RunValue = (typeof RUN_VALUES)[number];
 export const ENGINES = ["unity", "unreal", "godot", "other"] as const;
 
 /** The keys each table allows, for the unknown-key check. What is in an "open" table is checked by Exwave, not here. */
+const SETTINGS_SHAPE = Object.fromEntries(SETTINGS_SECTIONS.map((name) => [name, "open" as const]));
 const SHAPE: Record<string, Record<string, "string" | "strings" | "table" | "open">> = {
-  "": { game: "string", engine: "string", functions: "table", assets: "table", access: "open", server: "table", database: "open", player_groups: "open", player_files: "open", logs: "open", run: "open", envs: "table" },
+  "": { game: "string", engine: "string", functions: "table", assets: "table", access: "open", server: "table", ...SETTINGS_SHAPE, run: "open", envs: "table" },
   functions: { folder: "string" },
   assets: { folder: "string", folders: "strings", manifest: "string", tags: "open" },
   server: { build: "string", dockerfile: "string", fleet: "string" },
-  env: { game: "string", access: "open", server: "table" },
+  env: { game: "string", access: "open", server: "table", ...SETTINGS_SHAPE },
   "env.server": { fleet: "string" },
 };
 

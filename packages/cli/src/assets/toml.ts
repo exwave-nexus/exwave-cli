@@ -90,15 +90,23 @@ function sectionText(section: string, values: Values, eol: string): string {
   return [...head, ...tables.map(([name, v]) => sectionText(`${section}.${keyText(name)}`, v, eol))].join(eol + eol);
 }
 
+/** A copy of the tables with `values` at the end of the path. */
+function withValues(tables: Values, [key, ...rest]: string[], values: Values): Values {
+  const inside = tables[key!];
+  return { ...tables, [key!]: rest.length === 0 ? values : withValues(isValues(inside) ? inside : {}, rest, values) };
+}
+
 /**
  * Writes one whole `[section]` with its `[section.…]` tables: in the place of the old ones, or
  * at the end. The rest of the file stays as it is. The result is read again, as above.
  */
-export function replaceTomlSection(text: string, section: string, values: Values, file: string): string {
-  const expected = { ...parse(text), [section]: values };
+export function replaceTomlSection(text: string, path: string[], values: Values, file: string): string {
+  const expected = withValues(parse(text), path, values);
+  const section = path.map(keyText).join(".");
+  const header = path.map((part) => `(?:${escaped(part)}|"${escaped(part)}")`).join("[ \\t]*\\.[ \\t]*");
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const written = sectionText(section, values, eol);
-  const headers = [...text.matchAll(/^[ \t]*\[.*$/gm)].map((m) => ({ at: m.index, own: new RegExp(`^[ \\t]*\\[[ \\t]*(?:${section}|"${section}")[ \\t]*[.\\]]`).test(m[0]) }));
+  const headers = [...text.matchAll(/^[ \t]*\[.*$/gm)].map((m) => ({ at: m.index, own: new RegExp(`^[ \\t]*\\[[ \\t]*${header}[ \\t]*[.\\]]`).test(m[0]) }));
   // From the last table to the first, so that the earlier positions stay right.
   let next = text;
   let place: number | undefined;

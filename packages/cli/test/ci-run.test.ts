@@ -44,6 +44,7 @@ function job(files: Record<string, string>, opts: { follows?: boolean; settings?
   const log: string[] = [];
   const auth = new Set<string>();
   const sent: unknown[] = [];
+  const queries: string[] = [];
   const fetch = (async (input: string, init?: RequestInit) => {
     const url = new URL(String(input));
     if (url.hostname === "token.test") return Response.json({ value: "jwt" });
@@ -58,6 +59,7 @@ function job(files: Record<string, string>, opts: { follows?: boolean; settings?
       if (refused) return refused;
       if (rest[1] === "settings") {
         sent.push(JSON.parse(String(init?.body)));
+        queries.push(url.search);
         const next = opts.settings?.shift() ?? {};
         return next instanceof Response ? next : Response.json({ changes: [], notices: [], failures: [], waiting_for: null, ...next });
       }
@@ -82,7 +84,7 @@ function job(files: Record<string, string>, opts: { follows?: boolean; settings?
     const bytes = new TextEncoder().encode(name);
     return { name, path: "", bytes, digest: digestOf(bytes) };
   };
-  return { ctx, log, auth, sent, output: () => readFileSync(output, "utf8"), summary: () => readFileSync(summary, "utf8"), said: () => ctx.out.errors.join("\n"), deploy: () => ciDeploy(ctx, P1, { bundler }) };
+  return { ctx, log, auth, sent, queries, output: () => readFileSync(output, "utf8"), summary: () => readFileSync(summary, "utf8"), said: () => ctx.out.errors.join("\n"), deploy: () => ciDeploy(ctx, P1, { bundler }) };
 }
 
 /** Version 1 has Art/hero and Art/map; it is in Exwave, not live anywhere. */
@@ -196,6 +198,18 @@ describe("the settings of a push", () => {
     const j = job({ ...FILES, "exwave.toml": `game = "space-game"\n${SETTINGS}` }, { settings: [{ changes: [group], failures: [{ section: "database", text: "No place is free." }] }] });
     await expect(j.deploy()).rejects.toThrow(/stopped:\n {2}\[database\] No place is free\.\nThese are done:\n {2}\[player_groups\] Create the player group season-pass\nRun the deploy again/);
     expect(j.log).toEqual(["start", "build", "settings"]);
+  });
+
+  it("have the differences of the environment, and go on after the functions", async () => {
+    const toml = 'game = "space-game"\n[functions]\n[variables.root]\nSEASON = "3"\n[envs.dev.variables.root]\nSEASON = "4"\n[envs.beta.logs]\nenabled = true\n';
+    const give = { section: "variables" as const, text: "Give the function hello its new variables" };
+    const j = job({ ...FILES, "exwave.toml": toml }, { settings: [{ after_functions: true }, { changes: [give] }] });
+    await j.deploy();
+    expect(j.log).toEqual(["start", "build", "settings", "function hello", "settings", "finish"]);
+    expect(j.queries).toEqual(["", "?after_functions=true"]);
+    expect(j.sent[1]).toEqual({ variables: { root: { SEASON: "3" } }, overrides: { variables: { root: { SEASON: "4" } } } });
+    expect(j.sent[0]).toEqual(j.sent[1]);
+    expect(j.summary()).toContain("### Settings after the functions\n\n- Give the function hello its new variables\n");
   });
 
   it("are enough for a deploy", async () => {

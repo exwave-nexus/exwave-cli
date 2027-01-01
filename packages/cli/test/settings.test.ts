@@ -9,30 +9,34 @@ import { digestOf } from "../src/commands/bundle.js";
 import { settings, type SettingsReport } from "../src/commands/settings.js";
 import { deployTask } from "../src/commands/tasks.js";
 import { CliError, EXIT } from "../src/errors.js";
-import { apiError, type Call, fakeFetch, onlyProduction, P1, scriptedPrompt, testContext } from "./helpers.js";
+import { apiError, type Call, environmentsOf, fakeFetch, P1, scriptedPrompt, testContext } from "./helpers.js";
 
 const LIVE = {
   database: { mongodb: false },
   player_groups: { "season-pass": { name: "Season pass" } },
   logs: { enabled: true, client_logs: false, client_logs_anonymous: false },
 };
+const DEV_LIVE = {
+  ...LIVE,
+  sign_in: { registration: true, site_url: "http://localhost:3000", redirect_urls: ["bossrush://callback"] },
+  variables: { root: { MAX_PLAYERS: "2", hidden: ["STATS_KEY"] } },
+};
 const change = { section: "logs" as const, text: "Turn logs from game clients on" };
 const bytes = new TextEncoder().encode("eszip");
 
 /** A game whose Exwave answers these reports, one per request about the settings. */
-function game(toml: string, reports: Partial<SettingsReport>[] = [], answers: boolean[] | undefined = undefined) {
+function game(toml: string, reports: Partial<SettingsReport>[] = [], answers: boolean[] | undefined = undefined, live: object = LIVE, envs: string[] = []) {
   const ctx = testContext({ env: { EXWAVE_API_KEY: "exn_ci" }, prompt: answers && scriptedPrompt([], answers) });
   const path = join(ctx.cwd, "exwave.toml");
   writeFileSync(path, toml);
   const log: string[] = [];
   const bodies: unknown[] = [];
   const { fetch } = fakeFetch((c: Call) => {
-    const envs = onlyProduction(c);
-    if (envs) return envs;
     const url = new URL(c.url);
+    if (url.pathname.endsWith("/environments")) return Response.json({ data: environmentsOf({ id: P1, slug: "my-game", name: "My Game" }, envs), next_cursor: null });
     if (url.pathname.endsWith("/settings")) {
-      if (c.method === "GET") return Response.json({ settings: LIVE });
-      log.push(url.searchParams.get("preview") === "true" ? "preview" : "apply");
+      if (c.method === "GET") return Response.json({ settings: live });
+      log.push(url.searchParams.get("preview") === "true" ? "preview" : url.searchParams.get("after_functions") === "true" ? "after functions" : "apply");
       bodies.push(c.body);
       return Response.json({ changes: [], notices: [], failures: [], waiting_for: null, ...reports.shift() });
     }
@@ -86,6 +90,36 @@ describe("exwave deploy with settings", () => {
     expect(g.log).toEqual(["preview", "apply", "apply"]);
   });
 
+  it("gives the functions their variables once they are deployed", async () => {
+    const give = { section: "variables" as const, text: "Give the function a the variable sheet ranked" };
+    const toml = `game = "${P1}"\n[variables.root]\nSEASON = "3"\n`;
+    const g = game(toml, [{ changes: [change], after_functions: true }, { changes: [change], after_functions: true }, { changes: [give] }]);
+    mkdirSync(join(g.ctx.cwd, "functions", "a"), { recursive: true });
+    writeFileSync(join(g.ctx.cwd, "functions", "a", "index.ts"), "export default {}");
+    g.ctx.out.json = true;
+    await g.deploy(["settings", "functions"], { yes: true });
+    expect(g.log).toEqual(["preview", "build", "apply", "function", "after functions"]);
+    expect(JSON.parse(g.ctx.out.lines.join("\n")).settings).toEqual({ changes: [change, give], notices: [] });
+  });
+
+  it("stops before the functions when a hidden value is missing", async () => {
+    const missing = { section: "variables" as const, text: "STATS_KEY has no value in the sheet root." };
+    const g = game(`game = "${P1}"\n[variables.root]\nhidden = ["STATS_KEY"]\n`, [{ notices: [missing], after_functions: true }, { failures: [missing], after_functions: true }]);
+    await expect(g.deploy()).rejects.toThrow(/STATS_KEY has no value/);
+    expect(g.log).toEqual(["preview", "apply"]);
+  });
+
+  it("sends what is different in the chosen environment", async () => {
+    const toml = `game = "${P1}"\n[sign_in]\nsite_url = "https://bossrush.com"\n[envs.production.logs]\nclient_logs = true\n[envs.dev.logs]\nenabled = false\n`;
+    const g = game(toml);
+    await g.deploy([], { env: "production" });
+    expect(g.bodies).toEqual([{ sign_in: { site_url: "https://bossrush.com" }, overrides: { logs: { client_logs: true } } }]);
+    const other = game(`game = "${P1}"\n[envs.dev.logs]\nenabled = false\n`);
+    await other.deploy([], { env: "production" });
+    expect(other.log).toEqual([]);
+    expect(other.said()).toMatch(/for other environments only/);
+  });
+
   it("prints one answer with --json, and refuses a file without settings", async () => {
     const g = game(TOML, [{ changes: [change] }, { changes: [change] }]);
     g.ctx.out.json = true;
@@ -132,6 +166,32 @@ client_logs_anonymous = false
     await expect(settings(g.ctx, ["pull", "servers"], {})).rejects.toThrow(/takes database, player_groups/);
   });
 
+  it("writes what is different in another environment to its own tables", async () => {
+    const toml = `game = "${P1}"
+
+[sign_in] # for production
+registration = true
+site_url = "https://bossrush.com"
+
+[variables.root]
+MAX_PLAYERS = "16"
+hidden = ["STATS_KEY"]
+
+[envs.dev]
+access = { builds = "team" }
+
+[envs.dev.sign_in]
+registration = false
+`;
+    const g = game(toml, [], [true], DEV_LIVE, ["dev"]);
+    await settings(g.ctx, ["pull", "sign_in", "variables"], { env: "dev" });
+    expect(g.text()).toBe(toml.replace("registration = false\n", 'site_url = "http://localhost:3000"\nredirect_urls = ["bossrush://callback"]\n\n[envs.dev.variables.root]\nMAX_PLAYERS = "2"\n'));
+
+    const before = g.text();
+    await settings(g.ctx, ["pull", "sign_in", "variables"], { env: "dev" });
+    expect(g.text()).toBe(before);
+  });
+
   it("has a help, and is the only command", async () => {
     const g = game(TOML);
     expect(await main(["settings", "--help"], g.ctx.cwd, g.ctx.env, g.ctx.out, g.ctx)).toBe(0);
@@ -143,13 +203,13 @@ client_logs_anonymous = false
 describe("a section of exwave.toml", () => {
   it("is replaced in place, with its tables, wherever they are", () => {
     const text = 'game = "a"\n\n[player_groups.old]\nname = "Old"\n\n# Logs of players\n[logs]\nenabled = true\n\n[player_groups.beta]\nname = "Beta"\n';
-    expect(replaceTomlSection(text, "player_groups", { "season-pass": { name: 'The "pass"' } }, "exwave.toml")).toBe(
+    expect(replaceTomlSection(text, ["player_groups"], { "season-pass": { name: 'The "pass"' } }, "exwave.toml")).toBe(
       'game = "a"\n\n[player_groups.season-pass]\nname = "The \\"pass\\""\n\n# Logs of players\n[logs]\nenabled = true\n',
     );
   });
 
   it("is never guessed when the file is written another way", () => {
-    expect(() => replaceTomlSection('logs = { enabled = true }\n', "logs", { enabled: false }, "exwave.toml")).toThrow(/write this:\n\[logs\]\nenabled = false/);
+    expect(() => replaceTomlSection('logs = { enabled = true }\n', ["logs"], { enabled: false }, "exwave.toml")).toThrow(/write this:\n\[logs\]\nenabled = false/);
   });
 });
 

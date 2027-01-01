@@ -105,13 +105,14 @@ export async function deployTask(ctx: Context, parts: string[], flags: DeployTas
   if (!settings?.pending) await prepareFiles();
   const beforeUpload = async () => {
     await settings?.run();
-    if (gather && settingsLines.length > 0) results.settings = JSON.parse(settingsLines.join("\n"));
     if (settings?.pending) await prepareFiles();
   };
   if (!wanted.includes("functions")) await beforeUpload();
   else {
     await part("functions", (c) => deployFunctions(config, [], c.env, c.out, { activate: true, sourceVersion: flags.sourceVersion, beforeUpload, ...opts }));
   }
+  await settings?.finish();
+  if (gather && settingsLines.length > 0) results.settings = JSON.parse(settingsLines.join("\n"));
   if (files) {
     await files.run();
     if (gather) results.assets = JSON.parse(assetLines.join("\n"));

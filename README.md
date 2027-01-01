@@ -78,6 +78,19 @@ season-2 = ["Levels/Season2"]
 base-game = "players"        # every player
 season-2 = ["servers", "season-pass"] # game servers, and players in this group
 
+[database]                   # the game uses a database
+mongodb = true               # and it is MongoDB compatible
+
+[player_groups.season-pass]  # a group of players; who is in it stays in Exwave
+name = "Season pass"
+
+[player_files.saves]         # a folder of files that each player has
+read = "owner"
+write = "owner"
+
+[logs]
+client_logs = true           # game clients may send logs
+
 [server]
 build = "Builds/Server"      # where your engine puts the Linux server build
 dockerfile = "Server.Dockerfile"
@@ -88,6 +101,13 @@ EXWAVE_PUBLISHABLE_KEY = "publishable_key"
 EXWAVE_FUNCTIONS_URL = "functions_url"
 DATABASE_URL = "database_url"
 ```
+
+`[database]`, `[player_groups]`, `[player_files]` and `[logs]` are the game's settings.
+`exwave deploy` says what they change, asks, and applies them before the functions and the
+files. A section that the file leaves out is not touched. A deploy never deletes: what is live
+and not in the file is named and stays. `exwave deploy settings --dry-run` only compares. For a
+game that you set up in Nexus, `exwave settings pull` writes what it has now to the file. When
+an environment follows a Git branch, Nexus shows the sections of the file as read-only.
 
 The game comes from `--game`, then `EXWAVE_GAME`, then `game`. Unknown keys are an error that names them. When something is
 missing the CLI asks for it in a terminal; with `--json`, `--no-input`, `CI` set or no

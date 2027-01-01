@@ -55,7 +55,7 @@ describe("exwave deploy", () => {
   it("says when there is nothing to deploy, and refuses unknown parts", async () => {
     const ctx = game(`game = "${P1}"\n`);
     await expect(deployTask(ctx, [], {})).rejects.toThrow(/Nothing to deploy: exwave.toml declares no \[functions\]/);
-    await expect(deployTask(ctx, ["everything"], {})).rejects.toThrow(/takes functions, assets, server/);
+    await expect(deployTask(ctx, ["everything"], {})).rejects.toThrow(/takes settings, functions, assets, server/);
   });
 });
 

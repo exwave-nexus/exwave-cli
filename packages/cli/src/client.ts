@@ -30,6 +30,18 @@ export interface CallResult {
  * The client for https://api.exwave.net. Every service (Nexus, Functions, Logs, Auth,
  * Asset Storage) is reached through it, with one `exn_` key as a bearer token.
  */
+/** Tries again, a few seconds in all, while Exwave does not answer. For calls that are safe to repeat. */
+export async function whenAvailable<T>(sleep: (ms: number) => Promise<void>, work: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await work();
+    } catch (e) {
+      if (!(e instanceof CliError) || e.exitCode !== EXIT.unavailable || attempt === 4) throw e;
+      await sleep(1000 * 2 ** (attempt - 1));
+    }
+  }
+}
+
 export class ApiClient {
   constructor(
     readonly baseUrl: string,

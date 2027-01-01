@@ -325,7 +325,10 @@ export const HAND_WRITTEN: Record<string, string> = {
   "platforms.github.set": "exwave ci setup",
   "platforms.github.branches.update": "exwave ci resume",
   "platforms.github.delete": "exwave ci remove",
+  "platforms.settings.get": "exwave settings pull",
+  "platforms.settings.apply": "exwave deploy settings",
   "platforms.github.runs.start": "exwave ci start",
+  "platforms.github.runs.settings": "exwave ci deploy",
   "platforms.github.runs.finish": "exwave ci deploy",
   // Deprecated: they answer "update the CLI".
   "functions.github_connection.get": "exwave ci status",

@@ -20,6 +20,7 @@ import { server, SERVER_HELP } from "./commands/server.js";
 import { type AfterInit, init } from "./commands/init.js";
 import { status } from "./commands/status.js";
 import { sayTarget } from "./commands/target.js";
+import { settings, SETTINGS_HELP } from "./commands/settings.js";
 import { DB_HELP, db, deployTask, gameLogs } from "./commands/tasks.js";
 
 import { loadConfig } from "./config.js";
@@ -43,8 +44,9 @@ Start here:
   init [--game <slug>] [--engine unity|unreal|godot|other] [--create] [--force]
                                 Link this folder to a game: writes exwave.toml
   status                        What the game uses, and the state of each part
-  deploy [functions] [assets] [server]
-                                Deploy what exwave.toml declares (asks before files or servers change)
+  deploy [settings] [functions] [assets] [server]
+                                Deploy what exwave.toml declares (asks before settings, files or servers change)
+  settings pull                 Write the settings that the game has now to exwave.toml
   ci setup | status | resume | remove
                                 Deploy on every push to GitHub: each environment follows a branch
   logs [--since 1h] [--level error] [--player <id>] [--server <name>] [--fleet <name>]
@@ -162,6 +164,8 @@ More, one command per API operation: exwave api logs --help`,
   deploy: `exwave deploy: deploy what exwave.toml declares
 
   deploy                       Everything exwave.toml declares
+  deploy settings              The database, player groups, player files and logs; says what
+                               changes, then asks. Never deletes
   deploy functions             Bundle every function and make it live
   deploy assets                Send the assets folders and make them live, with the tags and
                                access rules of exwave.toml; says who gets what, then asks
@@ -172,14 +176,15 @@ More, one command per API operation: exwave api logs --help`,
   -m, --message <text>         Assets: say what changed, for your team
   --complete                   Assets, on a build machine: the folders here are complete, so
                                files that are not in them go
-  --dry-run                    Assets: say what would change and who would get what, change nothing
+  --dry-run                    Settings and assets: say what would change, change nothing
   --undo-changes               Assets: also undo what somebody else changed (--yes does not)
   --force                      Assets: replace files that somebody made live outside your project
-  --yes                        Do not ask before files go live or the server rollout
+  --yes                        Do not ask before settings or files go live, or the server rollout
   --immediate                  Server: stop running sessions now (default: when each one ends)
   --source-version <text>      Functions: shown in Nexus next to the version (default: the git commit)
 
 More: exwave functions --help, exwave assets --help, exwave server --help`,
+  settings: SETTINGS_HELP,
   assets: ASSETS_HELP,
   ci: CI_HELP,
   server: SERVER_HELP,
@@ -483,6 +488,9 @@ export async function main(
         return 0;
       case "whoami":
         await whoami(ctx);
+        return 0;
+      case "settings":
+        await settings(ctx, p.slice(1), { platform: v.platform, ...envFlags, yes: v.yes });
         return 0;
       case "use":
         await use(ctx, command, { platform: v.platform, ...envFlags, clear: v.clear });

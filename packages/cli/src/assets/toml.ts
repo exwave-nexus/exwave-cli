@@ -78,3 +78,49 @@ export function setTomlKey(text: string, table: string[], key: string, value: st
   if (!isDeepStrictEqual(result, expected)) throw byHand();
   return next;
 }
+
+type Values = Record<string, unknown>;
+const isValues = (value: unknown): value is Values => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** `[section]` with its values, and a `[section.name]` for each table in it. */
+function sectionText(section: string, values: Values, eol: string): string {
+  const own = Object.entries(values).filter(([, v]) => !isValues(v));
+  const tables = Object.entries(values).filter(([, v]) => isValues(v)) as [string, Values][];
+  const head = own.length > 0 || tables.length === 0 ? [[`[${section}]`, ...own.map(([k, v]) => `${keyText(k)} = ${JSON.stringify(v)}`)].join(eol)] : [];
+  return [...head, ...tables.map(([name, v]) => sectionText(`${section}.${keyText(name)}`, v, eol))].join(eol + eol);
+}
+
+/**
+ * Writes one whole `[section]` with its `[section.…]` tables: in the place of the old ones, or
+ * at the end. The rest of the file stays as it is. The result is read again, as above.
+ */
+export function replaceTomlSection(text: string, section: string, values: Values, file: string): string {
+  const expected = { ...parse(text), [section]: values };
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const written = sectionText(section, values, eol);
+  const headers = [...text.matchAll(/^[ \t]*\[.*$/gm)].map((m) => ({ at: m.index, own: new RegExp(`^[ \\t]*\\[[ \\t]*(?:${section}|"${section}")[ \\t]*[.\\]]`).test(m[0]) }));
+  // From the last table to the first, so that the earlier positions stay right.
+  let next = text;
+  let place: number | undefined;
+  for (let i = headers.length - 1; i >= 0; i--) {
+    if (!headers[i]!.own) continue;
+    const from = headers[i]!.at;
+    const to = headers[i + 1]?.at ?? text.length;
+    // The comments just above the next table belong to that table.
+    const body = text.slice(from, to).replace(/(?:[ \t]*(?:#[^\n]*)?\r?\n)*$/, "");
+    const kept = i + 1 < headers.length ? text.slice(from + body.length, to).replace(/^[ \t]*\r?\n/, "") : "";
+    next = next.slice(0, from) + kept + next.slice(to);
+    place = from;
+  }
+  if (place === undefined) next = `${text.trimEnd()}${text.trim() ? eol + eol : ""}${written}${eol}`;
+  else {
+    const rest = next.slice(place).replace(/^(?:[ \t]*\r?\n)+/, "");
+    next = `${`${next.slice(0, place)}${written}${eol}${rest ? eol + rest : ""}`.trimEnd()}${eol}`;
+  }
+  try {
+    if (isDeepStrictEqual(JSON.parse(JSON.stringify(parse(next))), JSON.parse(JSON.stringify(expected)))) return next;
+  } catch {
+    // Said below.
+  }
+  throw new CliError(`Could not change ${file} without risking the rest of it. Open it and write this:\n${written}`, EXIT.usage);
+}

@@ -132,6 +132,19 @@ describe("rollback", () => {
     expect(calls[1]!.url).toBe(`https://api.exwave.net/v1/platforms/${PLATFORM}/functions/hello/deployments/dep_2/activate`);
     expect(out.lines[0]).toBe("hello: version 2 is live.");
   });
+
+  it("names the version it went back to when Exwave gives it a new number", async () => {
+    const deps = [
+      { id: "dep_2", version: 2, digest: "sha256:b", active: true },
+      { id: "dep_1", version: 1, digest: "sha256:a", active: false },
+    ];
+    const { fetch } = fakeFetch((c) =>
+      c.method === "GET" ? Response.json({ data: deps, next_cursor: null }) : Response.json({ id: "dep_3", version: 3, digest: "sha256:a", active: true }),
+    );
+    const out = capture();
+    await rollback(loadConfig(project(), env), "hello", undefined, out, fetch);
+    expect(out.lines[0]).toBe("hello: back to version 1, live as version 3.");
+  });
 });
 
 describe("redeploy", () => {

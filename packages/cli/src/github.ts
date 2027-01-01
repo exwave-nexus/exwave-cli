@@ -61,7 +61,7 @@ export function warningLine(env: NodeJS.ProcessEnv, message: string): string {
 }
 
 /** A line that GitHub also shows on the page of the run. */
-export const annotation = (kind: "notice" | "warning", message: string): string =>
+export const annotation = (kind: "notice" | "warning" | "error", message: string): string =>
   `::${kind} title=Exwave::${message.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`;
 
 /** Adds Markdown to the summary of the GitHub run. Does nothing elsewhere. */

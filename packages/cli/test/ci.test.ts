@@ -326,6 +326,31 @@ describe("exwave deploy, when an environment follows a branch", () => {
   });
 });
 
+describe("exwave functions rollback, when an environment follows a branch", () => {
+  const rollback = async (paused: boolean, refused = false) => {
+    const r = repo({ "exwave.toml": TOML, ...FN }, { connected: { branches: [BOTH[0]!, { ...BOTH[1]!, paused }] } });
+    const real = r.ctx.fetch;
+    r.ctx.fetch = (async (url: string, init?: RequestInit) => {
+      if (refused && url.endsWith("/github")) return apiError(403, "forbidden");
+      if (!url.includes("/functions/hello/")) return real(url, init);
+      const old = { id: "d1", version: 1, digest: "sha256:a", active: false };
+      return Response.json(init?.method === "POST" ? { ...old, id: "d3", version: 3 } : { data: [{ ...old, id: "d2", version: 2, active: true }, old], next_cursor: null });
+    }) as typeof fetch;
+    expect(await main(["functions", "rollback", "hello", "--env", "dev"], r.ctx.cwd, r.ctx.env, r.ctx.out, r.ctx)).toBe(0);
+    expect(r.said()).toMatch(/hello: back to version 1, live as version 3\./);
+    return r.said();
+  };
+
+  it("says that pushes no longer deploy, and how to start them again", async () => {
+    expect(await rollback(true)).toMatch(/Pushes to dev no longer deploy to dev, .*exwave ci resume dev/);
+  });
+
+  it("says nothing when deploys go on, or when the key can't read the connection", async () => {
+    expect(await rollback(false)).not.toMatch(/ci resume/);
+    expect(await rollback(true, true)).not.toMatch(/ci resume/);
+  });
+});
+
 describe("the workflow file", () => {
   it("reads back any answer it wrote", () => {
     const w: Workflow = { gameName: 'Rock "n" Roll: #1', gameId: P1, project: "my app", directory: "apps/my app", install: "true", build: 'echo "a: b" # c', runner: "ubuntu-latest", timeout: "10" };

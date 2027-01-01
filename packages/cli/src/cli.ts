@@ -6,7 +6,8 @@ import { areaHelp, isArea, isGroup, NOT_YET, runApi } from "./commands/api.js";
 import { runArea } from "./commands/api-area.js";
 import { HAND_SUBCOMMANDS } from "./commands-table.js";
 import { assets, ASSETS_HELP } from "./commands/assets.js";
-import { assertBranchDeploys } from "./ci/followed.js";
+import { assertBranchDeploys, sayPaused } from "./ci/followed.js";
+import { annotation, onGitHub } from "./github.js";
 import { CI_HELP, ci } from "./commands/ci.js";
 import { deploy } from "./commands/deploy.js";
 import { envCreate, envDelete, envList, envWrite, runWithEnv, use } from "./commands/env.js";
@@ -517,7 +518,14 @@ export async function main(
         throw new UsageError(`Unknown command "${group}". See: exwave --help`);
     }
   } catch (e) {
-    if (e instanceof CliError) return fail(output, e, json);
+    if (e instanceof CliError) {
+      // The page of the GitHub run shows this line. Without it, the page only has the exit code.
+      if (group === "ci" && !json && onGitHub(ctx.env)) {
+        output.err(annotation("error", e.message));
+        return e.exitCode;
+      }
+      return fail(output, e, json);
+    }
     throw e;
   }
 }
@@ -577,7 +585,8 @@ async function functions(
       return 0;
     case "rollback":
       await remote(true);
-      await rollback(config, need("function name"), args[1], out);
+      await rollback(config, need("function name"), args[1], out, ctx.fetch);
+      if (!out.json) await sayPaused(ctx, config);
       return 0;
     case "delete":
       await remote(true);

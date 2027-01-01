@@ -50,7 +50,9 @@ export async function rollback(config: Config, name: string, target: string | un
   }
   const dep = await client.activate(name, chosen.id);
   if (out.json) return printJson(out, dep);
-  out.out(`${name}: version ${dep.version ?? chosen.version} is live.`);
+  const version = dep.version ?? chosen.version;
+  // Going back makes a new version with the old code.
+  out.out(version === chosen.version ? `${name}: version ${version} is live.` : `${name}: back to version ${chosen.version}, live as version ${version}.`);
 }
 
 export async function remove(config: Config, name: string, yes: boolean, out: Output, fetchImpl?: typeof fetch): Promise<void> {
